@@ -113,7 +113,7 @@ export async function POST(request) {
         if (Type) newCourseData.Type = Type;
         if (typeof Status === 'boolean') newCourseData.Status = Status;
         const createdCourse = await PostCourse.create(newCourseData);
-        reloadCourse()
+        await reloadCourse()
         return NextResponse.json({ status: 2, mes: `Tạo khóa học ${newCourseID} thành công!`, data: createdCourse }, { status: 201 });
     } catch (error) {
         console.error('[COURSE_CREATE_ERROR]', error);

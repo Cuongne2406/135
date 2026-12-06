@@ -6,6 +6,7 @@ import { Types, isValidObjectId } from 'mongoose';
 import { reloadCourse } from '@/data/actions/reload';
 import { checkScheduleConflict } from '@/utils/scheduleConflict';
 import authenticate from '@/utils/authenticate';
+import { getDriveClient } from '@/function/drive/index';
 
 const APPSCRIPT = process.env.GOOGLE_APPSCRIPT_CALENDAR_URL || process.env.GOOGLE_APPSCRIPT_URL || '';
 const CREATE_LESSON_REQUIRED = ['Day', 'Topic', 'Room', 'Time', 'Teacher'];
@@ -77,17 +78,40 @@ export async function POST(request) {
             if (isNaN(lessonDay.getTime())) return NextResponse.json({ status: 1, mes: 'Định dạng ngày (Day) không hợp lệ.' }, { status: 400 });
 
             let imageURL = '';
-            try {
-                const formattedDayForAppscript = formatDay(data.Day);
-                const scriptRes = await fetch(`${APPSCRIPT}?ID=${encodeURIComponent(courseId)}&Topic=${encodeURIComponent(formattedDayForAppscript)}`, { cache: 'no-store' });
-                if (scriptRes.ok) {
-                    const c = await scriptRes.json();
-                    console.log(c);
-                    
-                    if (c?.urls) imageURL = c.urls;
+            if (APPSCRIPT) {
+                try {
+                    const formattedDayForAppscript = formatDay(data.Day);
+                    const scriptRes = await fetch(`${APPSCRIPT}?ID=${encodeURIComponent(courseId)}&Topic=${encodeURIComponent(formattedDayForAppscript)}`, { cache: 'no-store' });
+                    if (scriptRes.ok) {
+                        const c = await scriptRes.json();
+                        if (c?.urls) imageURL = c.urls;
+                    }
+                } catch (err) {
+                    console.error('[udetail] APPSCRIPT_ERROR:', err);
                 }
-            } catch (err) {
-                console.error('[udetail] APPSCRIPT_ERROR:', err);
+            }
+            if (!imageURL) {
+                try {
+                    const drive = await getDriveClient();
+                    const folderRes = await drive.files.create({
+                        requestBody: {
+                            name: `${courseId} - Học bù ${formatDay(data.Day)}`,
+                            mimeType: 'application/vnd.google-apps.folder'
+                        },
+                        fields: 'id',
+                        supportsAllDrives: true
+                    });
+                    if (folderRes.data.id) {
+                        await drive.permissions.create({
+                            fileId: folderRes.data.id,
+                            requestBody: { role: 'writer', type: 'anyone' },
+                            supportsAllDrives: true
+                        });
+                        imageURL = folderRes.data.id;
+                    }
+                } catch (driveErr) {
+                    console.error('[udetail] DRIVE_FOLDER_ERROR:', driveErr.message);
+                }
             }
 
             // Kiểm tra xung đột lịch phòng học và giáo viên

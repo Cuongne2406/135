@@ -1,5 +1,5 @@
 "use client";
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import ResponsiveGrid from '@/components/(ui)/grid';
 import DetailStudent from '../detatilstudent';
 import Student from '../student';
@@ -21,8 +21,12 @@ import { reloadCourse } from '@/data/actions/reload';
 import Pay from '@/app/student/list/ui/pay';
 import Export from '../exportStudents';
 import SendCmt from '../sencmt';
+import { getEportfolioUrl } from '@/utils/env';
+import ReviewSheetModal from '../reviewSheet';
 import CourseHealthBar from '@/components/(features)/courseHealthBar';
 import AutoDateMatcherModal from '../autoDateMatcher';
+import ShareQrModal from '../shareQrModal';
+import { getLessonMissingDetails } from '@/utils/lessonCompleteness';
 
 const SortIcon = ({ direction }) => {
     if (!direction) {
@@ -48,7 +52,9 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
     const listColumnsConfig = { mobile: 3, tablet: 5, desktop: 6 };
 
     const [loading, setLoading] = useState(false);
+    const [openReviewSheet, setOpenReviewSheet] = useState(false);
     const [openAutoDateMatcher, setOpenAutoDateMatcher] = useState(false);
+    const [openQrModal, setOpenQrModal] = useState(false);
     const [notification, setNotification] = useState({
         open: false,
         status: true,
@@ -59,41 +65,75 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
     const currentHour = today.getHours();
 
     const [sortConfig, setSortConfig] = useState({ key: 'Name', direction: 'ascending' });
-    const handleCompleteCourseClick = async () => {
-        if (!td.isCompleted) {
+    const [missingFilter, setMissingFilter] = useState('all');
+
+    useEffect(() => {
+        setMissingFilter('all');
+    }, [params?.[1]]);
+
+    const currentLesson = useMemo(() => {
+        if (!params || params.length <= 1 || !Array.isArray(data?.Detail)) return null;
+        return data.Detail.find(l => String(l._id) === String(params[1])) || data.Detail[0] || null;
+    }, [data?.Detail, params]);
+
+    const lessonMissing = useMemo(() => {
+        if (!currentLesson) {
+            return {
+                presentCount: 0,
+                missingMedia: [],
+                missingComments: [],
+                missingMediaSet: new Set(),
+                missingCommentSet: new Set(),
+                isMediaComplete: false,
+                isCommentComplete: false,
+                isAllComplete: false,
+            };
+        }
+        return getLessonMissingDetails(data, currentLesson, studentsx);
+    }, [data, currentLesson, studentsx]);
+
+    const hasMissingItems = Boolean(
+        currentLesson &&
+        lessonMissing.presentCount > 0 &&
+        (!lessonMissing.isMediaComplete || !lessonMissing.isCommentComplete)
+    );
+
+    const effectiveMissingFilter = useMemo(() => {
+        if (!currentLesson) return 'all';
+        if (missingFilter === 'media' && lessonMissing.missingMedia.length > 0) return 'media';
+        if (missingFilter === 'comment' && lessonMissing.missingComments.length > 0) return 'comment';
+        return 'all';
+    }, [currentLesson, missingFilter, lessonMissing]);
+
+    const lessonStudents = useMemo(() => {
+        if (!params?.[1] || !Array.isArray(data?.Student)) return [];
+        const seen = new Set();
+        return data.Student.filter(stu => {
+            const k = stu._id?.toString() || stu.ID;
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return (stu.Learn || []).some(t => t.Lesson?.toString() === params[1].toString());
+        });
+    }, [data?.Student, params]);
+
+    const filteredLessonStudents = useMemo(() => {
+        if (effectiveMissingFilter === 'media') {
+            return lessonStudents.filter(stu => lessonMissing.missingMediaSet.has(String(stu.ID)));
+        }
+        if (effectiveMissingFilter === 'comment') {
+            return lessonStudents.filter(stu => lessonMissing.missingCommentSet.has(String(stu.ID)));
+        }
+        return lessonStudents;
+    }, [lessonStudents, effectiveMissingFilter, lessonMissing]);
+    const handleCompleteCourseClick = () => {
+        if (td.isCompleted) {
+            setOpenReviewSheet(true);
+        } else {
             setNotification({
                 open: true,
                 status: false,
                 mes: td.failReason || 'Khóa học chưa đủ điều kiện để xác nhận hoàn thành.'
             });
-            return;
-        }
-
-        if (!confirm('Bạn có chắc chắn muốn xác nhận hoàn thành khóa học này?')) return;
-        setLoading(true);
-        try {
-            const res = await fetch(`/api/course/${data._id}`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ Status: true })
-            });
-            const resData = await res.json();
-            if (!res.ok) throw new Error(resData.mes || 'Lỗi khi cập nhật trạng thái');
-            await reloadCourse(data._id);
-            router.refresh();
-            setNotification({
-                open: true,
-                status: true,
-                mes: 'Xác nhận hoàn thành khóa học thành công!'
-            });
-        } catch (err) {
-            setNotification({
-                open: true,
-                status: false,
-                mes: err.message || 'Lỗi hệ thống'
-            });
-        } finally {
-            setLoading(false);
         }
     };
 
@@ -244,6 +284,22 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
                                         style={{ background: 'var(--main_d)', borderRadius: 3, margin: 0 }}
                                     />
                                 </Link>
+                                <Link href={`${getEportfolioUrl()}/e-portfolio/${stu.userId}`} target='_blank'>
+                                    <WrapIcon
+                                        icon={<Svg_Profile w={16} h={16} c='white' />}
+                                        content={"Hồ sơ điện tử"}
+                                        placement='bottom'
+                                        style={{ background: stu.StatusProfile ? 'var(--main_d)' : 'var(--red)', borderRadius: 3, margin: 0 }}
+                                    />
+                                </Link>
+                                <Link href={`/portfolio-lookbook?studentId=${stu.userId || stu._id}&studentName=${encodeURIComponent(stu.Name || '')}&subject=${encodeURIComponent(data.Book?.Name || '')}`} target='_blank'>
+                                    <WrapIcon
+                                        icon={<span style={{ fontSize: 13, lineHeight: '16px' }}>📖</span>}
+                                        content={"Kỷ yếu Lookbook A4"}
+                                        placement='bottom'
+                                        style={{ background: 'linear-gradient(135deg, #d97706, #ea580c)', borderRadius: 3, margin: 0 }}
+                                    />
+                                </Link>
                                 <Pay _id={stu.userId} courseId={data._id} status={stu.StatusCourse} />
                                 <DetailStudent data={stu} course={data.Detail} c={data} users={users} studentsx={studentsx} />
                             </div>
@@ -255,10 +311,12 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
     )
 
     const detaillesson = (
-        <> {data.Student.filter((stu, idx, arr) => { const k = stu._id?.toString() || stu.ID || idx; return arr.findIndex(s => (s._id?.toString() || s.ID) === k) === idx; }).map(stu => {
+        <> {filteredLessonStudents.map(stu => {
+            const studentId = String(stu.ID);
+            const missingParts = [];
+            if (lessonMissing.missingMediaSet.has(studentId)) missingParts.push('Thiếu ảnh/video');
+            if (lessonMissing.missingCommentSet.has(studentId)) missingParts.push('Thiếu nhận xét');
 
-            if (!params[1]) return null;
-            if ((stu.Learn || []).filter(t => t.Lesson.toString() === params[1].toString()).length === 0) return null;
             return (
                 <div key={stu._id || stu.ID} style={{ display: 'flex', borderBottom: '1px solid var(--border-color)', alignItems: 'center' }} >
                     {title.map(col => {
@@ -281,16 +339,31 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
                         stu.cmtfn = cmtfn;
 
                         if (params.length > 1 && col.data === 'b') return null;
-                        return (
-                            col.data === 'More' ?
+                        if (col.data === 'More') {
+                            return (
                                 <Cell key="more" flex={col.flex} align={col.align}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }} >
                                         <CommentPopup data={stu} lesson={params[1]} course={data._id} />
                                         <DetailStudent data={stu} course={data.Detail} c={data} users={users} studentsx={studentsx} />
                                     </div>
                                 </Cell>
-                                : <Cell key={col.data} flex={col.flex} align={col.align}>{stu[col.data]}</Cell>
-                        )
+                            );
+                        }
+                        if (col.data === 'Name') {
+                            return (
+                                <Cell key={col.data} flex={col.flex} align={col.align}>
+                                    <div className="flex flex-col">
+                                        <span>{stu[col.data]}</span>
+                                        {missingParts.length > 0 && (
+                                            <span className="text-[11px] text-amber-700 mt-0.5">
+                                                {missingParts.join(' · ')}
+                                            </span>
+                                        )}
+                                    </div>
+                                </Cell>
+                            );
+                        }
+                        return <Cell key={col.data} flex={col.flex} align={col.align}>{stu[col.data]}</Cell>;
                     })}
                 </div>
             )
@@ -309,10 +382,18 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
         lesson = data.Detail.find(lesson => lesson._id === params[1]);
         slide = lesson?.LessonDetails?.Slide || '';
         if (!lesson) lesson = data.Detail[0];
-        lesson.Student = data.Student.flatMap((s) => {
-            let g = (s.Learn || []).filter(t => t.Lesson == lesson._id)
-            return g
-        })
+        lesson.Student = data.Student.flatMap((s) =>
+            (s.Learn || [])
+                .filter(t => t.Lesson == lesson._id)
+                .map(t => ({ ...t, studentId: s.ID }))
+        )
+
+        const taggedStudentIds = new Set();
+        [...(lesson.DetailImage || []), ...(lesson.Videos || [])].forEach(item => {
+            if (item && item.isRejected !== true && Array.isArray(item.taggedStudentIds)) {
+                item.taggedStudentIds.forEach(sid => taggedStudentIds.add(sid));
+            }
+        });
 
         let num = 0
         lesson.Student.forEach(element => {
@@ -322,7 +403,9 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
                 if ((element.Cmt || []).length == 0) {
                     statusLesson[1] = 0;
                 }
-                if ((element.Image || []).length == 0) {
+                const hasManualMedia = (element.Image || []).length > 0;
+                const hasAiTaggedMedia = element.studentId && taggedStudentIds.has(element.studentId);
+                if (!hasManualMedia && !hasAiTaggedMedia) {
                     statusLesson[2] = 0;
                 }
             }
@@ -426,6 +509,38 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
                                         Minh chứng
                                     </p>
                                 </div>
+                                {hasMissingItems && (
+                                    <div className="mt-3 rounded-lg bg-slate-50 border border-slate-200 border-l-[3px] border-l-amber-500 px-3.5 py-2.5 text-xs text-slate-700 flex flex-wrap items-start justify-between gap-3">
+                                        <div className="space-y-1 min-w-0 flex-1">
+                                            {lessonMissing.missingMedia.length > 0 && (
+                                                <p className="leading-relaxed">
+                                                    <span className="font-medium text-slate-800">
+                                                        Thiếu ảnh/video ({lessonMissing.missingMedia.length}/{lessonMissing.presentCount}):
+                                                    </span>{' '}
+                                                    <span className="text-slate-600">
+                                                        {lessonMissing.missingMedia.map(s => s.name).join(', ')}
+                                                    </span>
+                                                </p>
+                                            )}
+                                            {lessonMissing.missingComments.length > 0 && (
+                                                <p className="leading-relaxed">
+                                                    <span className="font-medium text-slate-800">
+                                                        Thiếu nhận xét ({lessonMissing.missingComments.length}/{lessonMissing.presentCount}):
+                                                    </span>{' '}
+                                                    <span className="text-slate-600">
+                                                        {lessonMissing.missingComments.map(s => s.name).join(', ')}
+                                                    </span>
+                                                </p>
+                                            )}
+                                        </div>
+                                        <Link
+                                            href={`/calendar/${currentLesson._id}`}
+                                            className="text-[var(--main_d)] font-medium hover:underline whitespace-nowrap shrink-0"
+                                        >
+                                            Bổ sung tại buổi học →
+                                        </Link>
+                                    </div>
+                                )}
                             </>}
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                             <div className='px-3 py-2 bg-[var(--main_b)] flex items-center gap-2 w-max rounded text-white text-sm font-medium cursor-pointer border-none transition-all duration-100 mt-2 justify-center whitespace-nowrap hover:bg-[var(--main_d)] hover:-translate-y-0.5' style={{ marginTop: 8, borderRadius: 5, background: 'var(--main_d)' }} onClick={reload}>
@@ -469,6 +584,15 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
                                             <p className='text-sm font-normal text-[var(--text-primary)]' style={{ color: 'white' }}> Xác nhận hoàn thành</p>
                                         </div>}
                                     <Export />
+                                    <button
+                                        type="button"
+                                        onClick={() => setOpenQrModal(true)}
+                                        className="px-3 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 flex items-center gap-1.5 rounded-lg text-xs font-semibold cursor-pointer shadow-xs transition-colors whitespace-nowrap"
+                                        style={{ marginTop: 8 }}
+                                        title="Xem mã QR & Liên kết ePortfolio cho phụ huynh"
+                                    >
+                                        <span>Xuất & Mã QR</span>
+                                    </button>
                                 </>
 
                             }
@@ -485,8 +609,49 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
 
             <div className={'bg-white rounded flex justify-between border border-[var(--border-color)]'}>
                 <div style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
-                    <div style={{ padding: 16, display: 'flex' }}>
+                    <div style={{ padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                         <div className='text-base font-semibold text-[var(--text-primary)]'>Thông tin học sinh</div>
+                        {hasMissingItems && (
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                <button
+                                    type="button"
+                                    onClick={() => setMissingFilter('all')}
+                                    className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer border ${
+                                        effectiveMissingFilter === 'all'
+                                            ? 'bg-slate-800 text-white border-slate-800'
+                                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    Tất cả ({lessonStudents.length})
+                                </button>
+                                {lessonMissing.missingMedia.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setMissingFilter('media')}
+                                        className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer border ${
+                                            effectiveMissingFilter === 'media'
+                                                ? 'bg-slate-800 text-white border-slate-800'
+                                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                        Thiếu ảnh/video ({lessonMissing.missingMedia.length})
+                                    </button>
+                                )}
+                                {lessonMissing.missingComments.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setMissingFilter('comment')}
+                                        className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer border ${
+                                            effectiveMissingFilter === 'comment'
+                                                ? 'bg-slate-800 text-white border-slate-800'
+                                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                        Thiếu nhận xét ({lessonMissing.missingComments.length})
+                                    </button>
+                                )}
+                            </div>
+                        )}
                     </div>
                     <div style={{ display: 'flex', background: 'var(--border-color)' }}>
                         {title.map((e, i) => {
@@ -561,6 +726,21 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
                 mes={notification.mes}
             />
 
+            <ReviewSheetModal
+                isOpen={openReviewSheet}
+                onClose={() => setOpenReviewSheet(false)}
+                course={data}
+                students={sortedStudents}
+                onSuccess={() => {
+                    setNotification({
+                        open: true,
+                        status: true,
+                        mes: '⚡ Xuất bản Portfolio & hoàn thành khóa học thành công!'
+                    });
+                    reload();
+                }}
+            />
+
             <AutoDateMatcherModal
                 isOpen={openAutoDateMatcher}
                 onClose={() => setOpenAutoDateMatcher(false)}
@@ -569,10 +749,17 @@ export default function Detail({ data = [], params, book, users, studentsx }) {
                     setNotification({
                         open: true,
                         status: true,
-                        mes: '✨ Đã phân loại và tải lên toàn bộ ảnh vào Google Drive thành công!'
+                        mes: 'Đã phân loại và tải lên toàn bộ ảnh vào Google Drive thành công!'
                     });
                     reload();
                 }}
+            />
+
+            <ShareQrModal
+                isOpen={openQrModal}
+                onClose={() => setOpenQrModal(false)}
+                course={data}
+                students={data?.aiPortfolioDraft || sortedStudents || []}
             />
         </div>
     )

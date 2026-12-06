@@ -11,12 +11,17 @@ import { course_data } from '@/data/actions/get';
 export async function POST(request, { params }) {
     try {
         const { id } = await params;
-        const { user, body } = await authenticate(request);
+        let user, body;
+        try {
+            ({ user, body } = await authenticate(request));
+        } catch (authErr) {
+            return jsonRes(401, { status: false, mes: authErr.message || 'Xác thực không thành công.' });
+        }
         if (!user) {
             return jsonRes(401, { status: false, mes: 'Xác thực không thành công.' });
         }
         const courseone = await course_data(id);
-        const isAdminOrAcademic = user.role.includes('Admin') || user.role.includes('Academic') || courseone.TeacherHR == user.id
+        const isAdminOrAcademic = user.role.includes('Admin') || user.role.includes('Academic') || String(courseone?.TeacherHR?._id || courseone?.TeacherHR) === String(user._id);
         if (!isAdminOrAcademic) { return jsonRes(403, { status: false, mes: 'Bạn không có quyền thực hiện chức năng này.' }); }
         const { students } = body;
         if (!id || !Array.isArray(students) || students.length === 0) {
@@ -57,7 +62,12 @@ export async function POST(request, { params }) {
 
 export async function PUT(req, { params }) {
     try {
-        const { user } = await authenticate(req);
+        let user;
+        try {
+            ({ user } = await authenticate(req));
+        } catch (authErr) {
+            return NextResponse.json({ status: false, mes: authErr.message || 'Xác thực không thành công.' }, { status: 401 });
+        }
         if (!user) {
             return NextResponse.json({ status: false, mes: 'Xác thực không thành công.' }, { status: 401 });
         }
@@ -67,7 +77,7 @@ export async function PUT(req, { params }) {
         }
         await connectDB();
         const targetCourse = await PostCourse.findById(courseId, { TeacherHR: 1 }).lean();
-        const isAdminOrAcademic = user.role.includes('Admin') || user.role.includes('Academic') || String(targetCourse?.TeacherHR) === String(user._id);
+        const isAdminOrAcademic = user.role.includes('Admin') || user.role.includes('Academic') || String(targetCourse?.TeacherHR?._id || targetCourse?.TeacherHR) === String(user._id);
         if (!isAdminOrAcademic) {
             return NextResponse.json({ status: false, mes: 'Bạn không có quyền thực hiện chức năng này.' }, { status: 403 });
         }

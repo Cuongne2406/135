@@ -38,6 +38,11 @@ const academicChildren = [
 
 
 
+const Svg_Lookbook = (props) => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512" {...props}>
+    <path d="M249.6 471.5c10.8 3.8 22.4-4.1 22.4-15.5V78.6c0-9.3-5.6-17.7-14.2-21.2C216.8 41.2 165.6 32 112 32 48 32 0 54.9 0 96v288c0 40 45.4 62.9 104.9 64 47.9 .9 96.9 8.2 144.7 23.5zm76.8 0c47.8-15.3 96.8-22.6 144.7-23.5 59.5-1.1 104.9-24 104.9-64V96c0-41.1-48-64-112-64-53.6 0-104.8 9.2-145.8 25.4-8.6 3.5-14.2 11.9-14.2 21.2v377.4c0 11.4 11.6 19.3 22.4 15.5z"/>
+  </svg>
+);
 
 const initialNavItems = [
   { 
@@ -74,7 +79,13 @@ const initialNavItems = [
     allowedRoles: ['admin', 'teacher', 'hr', 'client', 'sale', 'academic']
   },
 
-
+  { 
+    href: '/portfolio-lookbook', 
+    icon: <Svg_Lookbook height={22} width={22} fill={'var(--text-secondary)'} />, 
+    content: 'Kỷ yếu Lookbook',
+    badge: 'A4',
+    allowedRoles: ['admin', 'teacher', 'academic']
+  },
   { 
     href: '/calendar', 
     icon: <Svg_Canlendar w={22} h={22} c={'var(--text-secondary)'} />, 

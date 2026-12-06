@@ -1,8 +1,9 @@
 import Link from "next/link"
 import Dot from "./dot"
 import { formatDate } from "@/function";
+import { getLessonMissingDetails } from "@/utils/lessonCompleteness";
 
-export default function Timeline({ data = [], props }) {
+export default function Timeline({ data = [], props, students = null }) {
     data.Detail.sort((a, b) => {
         const dateA = new Date(a.Day);
         const dateB = new Date(b.Day);
@@ -30,16 +31,34 @@ export default function Timeline({ data = [], props }) {
 
             <div style={{ flex: 1, overflow: 'hidden', overflowY: 'scroll' }}>
                 {data.Detail?.map((e, i) => {
-                    let datalesson = e
-                    datalesson.Student = data.Student.flatMap((s) => {
-                        let g = s.Learn.filter(t => t.Lesson == e._id)
-                        return g
-                    })
+                    let datalesson = {
+                        ...e,
+                        Student: data.Student.flatMap((s) =>
+                            (s.Learn || [])
+                                .filter(t => t.Lesson == e._id)
+                                .map(t => ({ ...t, studentId: s.ID }))
+                        )
+                    }
+                    const missing = getLessonMissingDetails(data, e, students);
+                    const tooltipParts = [];
+                    if (missing.presentCount > 0) {
+                        if (missing.missingMedia.length > 0) {
+                            tooltipParts.push(
+                                `Thiếu ảnh/video (${missing.missingMedia.length}): ${missing.missingMedia.map(s => s.name).join(', ')}`
+                            );
+                        }
+                        if (missing.missingComments.length > 0) {
+                            tooltipParts.push(
+                                `Thiếu nhận xét (${missing.missingComments.length}): ${missing.missingComments.map(s => s.name).join(', ')}`
+                            );
+                        }
+                    }
+                    const missingTooltip = tooltipParts.length > 0 ? tooltipParts.join(' | ') : undefined;
+                    const dotType = i == data.Detail.length - 1 ? "end" : i == 0 ? "center" : "main";
                     return (
-                        i == data.Detail.length - 1 ?
-                            <Dot key={i} props={props} course={data._id} type="end" index={i} data={datalesson} /> :
-                            i == 0 ? <Dot key={i} props={props} course={data._id} type="center" index={i} data={datalesson} /> :
-                                <Dot key={i} props={props} course={data._id} type="main" index={i} data={datalesson} />
+                        <div key={i} title={missingTooltip}>
+                            <Dot props={props} course={data._id} type={dotType} index={i} data={datalesson} />
+                        </div>
                     )
                 })}
             </div>

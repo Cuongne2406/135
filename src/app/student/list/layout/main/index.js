@@ -18,6 +18,7 @@ export default function Main({ data_student, data_area }) {
   const [filterArea, setFilterArea] = useState("Tất cả");
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState("Đang học");
+  const [sortBy, setSortBy] = useState("name-asc");
   const route = useRouter();
 
   const ReLoadData = async () => { setLoad(true); await reloadStudent(); route.refresh(); setLoad(false); };
@@ -36,6 +37,12 @@ export default function Main({ data_student, data_area }) {
     const matchStatus = filterStatus === "Tất cả" || latestStatus === STATUS_MAP[filterStatus];
 
     return matchArea && matchSearch && matchStatus;
+  }).sort((a, b) => {
+    if (sortBy === "name-asc") return (a.Name || "").localeCompare(b.Name || "", "vi", { numeric: true });
+    if (sortBy === "name-desc") return (b.Name || "").localeCompare(a.Name || "", "vi", { numeric: true });
+    if (sortBy === "id-asc") return (a.ID || "").localeCompare(b.ID || "", undefined, { numeric: true });
+    if (sortBy === "id-desc") return (b.ID || "").localeCompare(a.ID || "", undefined, { numeric: true });
+    return 0;
   });
 
   return (
@@ -69,6 +76,17 @@ export default function Main({ data_student, data_area }) {
               <option value="Chờ lên khóa">Chờ lên khóa</option>
               <option value="Đã nghỉ">Đã nghỉ</option>
             </select>
+            <select
+              className="h-9 px-3 border border-slate-300 rounded-md bg-white text-sm outline-none text-slate-800 focus:ring-2 focus:ring-[var(--main_d)]/15 focus:border-[var(--main_d)] w-[170px]"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+            >
+              <option value="name-asc">Tên tăng dần (A-Z)</option>
+              <option value="name-desc">Tên giảm dần (Z-A)</option>
+              <option value="id-asc">Mã ID tăng dần</option>
+              <option value="id-desc">Mã ID giảm dần</option>
+              <option value="default">Mặc định</option>
+            </select>
           </div>
 
           <div className="flex gap-2 items-center">
@@ -85,12 +103,12 @@ export default function Main({ data_student, data_area }) {
 
         {/* Header danh sách học viên */}
         <div className="bg-slate-50/90 border-b border-slate-200 px-3 py-2.5 flex items-center text-xs font-semibold uppercase tracking-wider text-slate-500">
-          <div style={{ flex: 5, display: 'flex', alignItems: 'center' }}>
+          <div style={{ flex: 5, display: 'flex', alignItems: 'center' }} className="gap-2 min-w-0">
             <div style={{ flex: 2 }}>Mã & Họ tên học sinh</div>
             <div style={{ flex: 1 }}>Khu vực</div>
             <div style={{ flex: 1 }}>Liên hệ</div>
             <div style={{ flex: 1 }}>Ngày tạo</div>
-            <div style={{ flex: 0.8, textAlign: 'center' }}>Xếp hạng</div>
+            <div style={{ flex: 0.8, textAlign: 'center' }}>Tình trạng</div>
           </div>
           <div style={{ flex: 1, textAlign: 'center' }}>Thao tác</div>
         </div>

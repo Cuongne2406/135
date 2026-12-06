@@ -23,19 +23,34 @@ export async function PATCH(request, { params }) {
     if (!id) return NextResponse.json({ status: 1, mes: 'Thiếu ID của khóa học.' }, { status: 400 });
 
     try {
-        const { user, body } = await authenticate(request);
-        if (Object.keys(body).length === 0) return NextResponse.json({ status: 1, mes: 'Không có dữ liệu để cập nhật.' }, { status: 400 });
+        let user, body;
+        try {
+            ({ user, body } = await authenticate(request));
+        } catch (authErr) {
+            return NextResponse.json({ status: 1, mes: authErr.message || 'Unauthorized' }, { status: 401 });
+        }
+        if (!body || Object.keys(body).length === 0) return NextResponse.json({ status: 1, mes: 'Không có dữ liệu để cập nhật.' }, { status: 400 });
 
         await connectDB();
         const course = await course_data(id);
         if (!course) return NextResponse.json({ status: 1, mes: 'Không tìm thấy khóa học.' }, { status: 404 });
 
-        const isTeacherHR = course.TeacherHR?.toString() === user.id;
+        const isTeacherHR = String(course?.TeacherHR?._id || course?.TeacherHR) === String(user._id);
         const isAdmin = user.role?.includes('Admin');
         if (!isAdmin && !isTeacherHR) return NextResponse.json({ status: 1, mes: 'Bạn không có quyền thực hiện hành động này.' }, { status: 403 });
 
-        delete body.ID;
-        const updatedCourse = await PostCourse.findOneAndUpdate({ _id: id }, { $set: body }, { new: true }).populate('Book', 'ID Name').lean();
+        const ALLOWED_UPDATE_FIELDS = ['Status', 'Type', 'Area', 'TeacherHR', 'Book', 'template', 'Version', 'isPublished', 'publishedAt', 'aiPortfolioDraft'];
+        const safeUpdate = {};
+        for (const field of ALLOWED_UPDATE_FIELDS) {
+            if (body[field] !== undefined) {
+                safeUpdate[field] = body[field];
+            }
+        }
+        if (Object.keys(safeUpdate).length === 0) {
+            return NextResponse.json({ status: 1, mes: 'Không có trường hợp lệ để cập nhật.' }, { status: 400 });
+        }
+
+        const updatedCourse = await PostCourse.findOneAndUpdate({ _id: id }, { $set: safeUpdate }, { new: true }).populate('Book', 'ID Name').lean();
         if (!updatedCourse) return NextResponse.json({ status: 1, mes: 'Cập nhật khóa học thất bại.' }, { status: 404 });
 
         if (body.Status === true) {
@@ -53,10 +68,7 @@ export async function PATCH(request, { params }) {
                 const bulkOperations = [];
 
                 for (const student of students) {
-                    await reloadStudent(student._id);
-                    if (!student.Profile || typeof student.Profile !== 'object' || student.Profile === null) {
-                        student.Profile = { Present: [] };
-                    }
+                    const plainProfile = student.Profile?.toObject ? student.Profile.toObject() : (student.Profile && typeof student.Profile === 'object' ? { ...student.Profile } : {});
 
                     const reviewData = portfolioMap.get(String(student._id)) || portfolioMap.get(String(student.ID));
 
@@ -79,33 +91,46 @@ export async function PATCH(request, { params }) {
                         Img: coverImg
                     };
 
-                    const currentPresentations = student.Profile?.Present || [];
+                    const currentPresentations = Array.isArray(plainProfile.Present) ? plainProfile.Present : [];
                     const otherPresentations = currentPresentations.filter(p => p.bookId !== (updatedCourse.Book?.ID || updatedCourse.Book?._id?.toString()));
                     const newPresentArray = [...otherPresentations, newPresentation];
 
                     // Tích hợp danh sách ảnh dự án vào ImgPJ của học sinh
-                    const currentImgPJ = Array.isArray(student.Profile?.ImgPJ) ? student.Profile.ImgPJ : [];
+                    const currentImgPJ = Array.isArray(plainProfile.ImgPJ) ? plainProfile.ImgPJ : [];
                     const allNewImgs = [coverImg, ...projectImgs].filter(Boolean);
                     const mergedImgPJ = Array.from(new Set([...currentImgPJ, ...allNewImgs]));
 
-                    // Cập nhật điểm Radar kỹ năng
-                    let mergedSkills = {};
-                    if (student.Profile?.Skill) {
-                        mergedSkills = student.Profile.Skill instanceof Map
-                            ? Object.fromEntries(student.Profile.Skill)
-                            : (typeof student.Profile.Skill === 'object' ? { ...student.Profile.Skill } : {});
+                    // Cập nhật điểm Radar kỹ năng (chỉ giữ 5 key chuẩn)
+                    const STANDARD_SKILL_KEYS = [
+                        "Tư duy Thuật toán & Logic",
+                        "Kỹ năng Thao tác & Lắp ráp",
+                        "Thuyết trình & Báo cáo",
+                        "Tinh thần Đồng đội",
+                        "Sáng tạo & Cải tiến",
+                    ];
+                    let existingSkills = {};
+                    if (plainProfile.Skill) {
+                        existingSkills = plainProfile.Skill instanceof Map
+                            ? Object.fromEntries(plainProfile.Skill)
+                            : (typeof plainProfile.Skill === 'object' ? { ...plainProfile.Skill } : {});
                     }
-                    if (reviewData?.skills && typeof reviewData.skills === 'object') {
-                        mergedSkills = { ...mergedSkills, ...reviewData.skills };
+                    const incomingSkills = (reviewData?.skills && typeof reviewData.skills === 'object') ? reviewData.skills : {};
+                    const mergedSkills = {};
+                    for (const key of STANDARD_SKILL_KEYS) {
+                        if (incomingSkills[key] !== undefined && incomingSkills[key] !== null && incomingSkills[key] !== '') {
+                            mergedSkills[key] = incomingSkills[key];
+                        } else if (existingSkills[key] !== undefined && existingSkills[key] !== null && existingSkills[key] !== '') {
+                            mergedSkills[key] = existingSkills[key];
+                        }
                     }
 
                     const newProfileObject = {
-                        ...student.Profile,
+                        ...plainProfile,
                         Present: newPresentArray,
                         ImgPJ: mergedImgPJ,
                         Skill: mergedSkills
                     };
-                    if (coverImg && (!student.Profile.ImgSkill || student.Profile.ImgSkill === '')) {
+                    if (coverImg && (!plainProfile.ImgSkill || plainProfile.ImgSkill === '')) {
                         newProfileObject.ImgSkill = coverImg;
                     }
 
@@ -132,11 +157,14 @@ export async function PATCH(request, { params }) {
 
                 if (bulkOperations.length > 0) {
                     await PostStudent.bulkWrite(bulkOperations);
+                    for (const student of students) {
+                        await reloadStudent(student._id);
+                    }
                 }
             }
         }
 
-        reloadCourse(id);
+        await reloadCourse(id);
 
         return NextResponse.json({ status: 2, mes: 'Cập nhật thành công.' }, { status: 200 });
     } catch (error) {

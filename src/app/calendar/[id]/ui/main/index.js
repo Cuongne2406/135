@@ -143,6 +143,7 @@ export default function Main({ data }) {
             await Re_lesson(data.session._id);
             router.refresh();
         } catch {
+        } finally {
             setSaving(false);
         }
     }

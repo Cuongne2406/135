@@ -42,8 +42,16 @@ async function createUniqueFolder(name) {
             mimeType: 'application/vnd.google-apps.folder',
             parents: [PARENT_ID]
         },
-        fields: 'id'
+        fields: 'id',
+        supportsAllDrives: true
     })
+    if (res.data.id) {
+        await drive.permissions.create({
+            fileId: res.data.id,
+            requestBody: { role: 'writer', type: 'anyone' },
+            supportsAllDrives: true
+        })
+    }
     return res.data.id
 }
 

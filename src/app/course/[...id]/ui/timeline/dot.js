@@ -27,6 +27,12 @@ const statusLesson2 = (data) => {
 export default function TimeLine_Dot({ course, type, index, data, props }) {
     let statusLesson = [1, 1, 1];
     let num = 0
+    const taggedStudentIds = new Set();
+    [...(data.DetailImage || []), ...(data.Videos || [])].forEach(item => {
+        if (item && item.isRejected !== true && Array.isArray(item.taggedStudentIds)) {
+            item.taggedStudentIds.forEach(sid => taggedStudentIds.add(sid));
+        }
+    });
     data.Student.forEach(element => {
         if (element.Checkin == 0) { statusLesson[0] = 0 }
         if (element.Checkin == 1) {
@@ -34,7 +40,9 @@ export default function TimeLine_Dot({ course, type, index, data, props }) {
             if ((element.Cmt || []).length == 0) {
                 statusLesson[1] = 0;
             }
-            if ((element.Image || []).length == 0) {
+            const hasManualMedia = (element.Image || []).length > 0;
+            const hasAiTaggedMedia = element.studentId && taggedStudentIds.has(element.studentId);
+            if (!hasManualMedia && !hasAiTaggedMedia) {
                 statusLesson[2] = 0;
             }
         }
