@@ -10,6 +10,7 @@ import { uploadImageToDrive, deleteImageFromDrive } from '@/function/drive/image
 import { getZaloUid } from '@/function/drive/appscript';
 import { reloadStudent } from '@/data/actions/reload';
 import { course_data, student_data } from '@/data/actions/get';
+import { extractFaceDescriptorFromBuffer } from '@/function/ai/faceBiometrics';
 
 async function getTeacherList(fullCourse) {
     let teacher = [];
@@ -30,7 +31,12 @@ export async function PUT(request, { params }) {
     if (!id) { return jsonRes(400, { status: false, mes: 'Thiếu ID học sinh' }); }
     let newUploadedFileId = null;
     try {
-        const { user } = await authenticate(request);
+        let user;
+        try {
+            ({ user } = await authenticate(request));
+        } catch (authErr) {
+            return jsonRes(401, { status: false, mes: authErr.message || 'Unauthorized' });
+        }
         const student = await student_data(id);
         if (!student) {
             return jsonRes(404, { status: false, mes: 'Không tìm thấy học sinh' });
@@ -55,12 +61,29 @@ export async function PUT(request, { params }) {
             return jsonRes(404, { status: false, mes: 'Không tìm thấy học sinh' });
         }
 
+        const newPhone = formData.get('Phone')?.trim();
+        if (newPhone && newPhone !== existingStudent.Phone) {
+            const duplicateStudent = await PostStudent.findOne({ Phone: newPhone, _id: { $ne: id } }).select('ID Name').lean();
+            if (duplicateStudent) {
+                return jsonRes(400, { status: false, mes: `Số điện thoại ${newPhone} đã thuộc về học sinh ${duplicateStudent.Name} (Mã: ${duplicateStudent.ID}).` });
+            }
+        }
+
         const avtFile = formData.get('Avt');
         if (avtFile && typeof avtFile !== 'string' && avtFile.size > 0) {
             const avtFolderId = process.env.GOOGLE_DRIVE_STUDENT_AVT_FOLDER_ID || '';
             newUploadedFileId = await uploadImageToDrive(avtFile, avtFolderId);
             if (newUploadedFileId) {
                 updateData.Avt = newUploadedFileId;
+                try {
+                    const avtBuffer = Buffer.from(await avtFile.arrayBuffer());
+                    const descriptor = await extractFaceDescriptorFromBuffer(avtBuffer);
+                    if (Array.isArray(descriptor) && descriptor.length === 128) {
+                        updateData.faceDescriptor = descriptor;
+                    }
+                } catch (bioErr) {
+                    console.warn('[PUT /api/student/[id]] Trích xuất faceDescriptor thất bại:', bioErr.message);
+                }
             } else {
                 throw new Error("Tải ảnh đại diện lên Google Drive thất bại.");
             }
@@ -73,7 +96,6 @@ export async function PUT(request, { params }) {
             }
         });
 
-        const newPhone = formData.get('Phone');
         if (newPhone && newPhone !== existingStudent.Phone) {
             updateData.Phone = newPhone;
             const zaloResult = await getZaloUid(newPhone);
@@ -103,7 +125,12 @@ export async function DELETE(request, { params }) {
         return jsonRes(400, { status: false, mes: 'ID học sinh không hợp lệ' });
     }
     try {
-        const { user, body } = await authenticate(request);
+        let user, body;
+        try {
+            ({ user, body } = await authenticate(request));
+        } catch (authErr) {
+            return jsonRes(401, { status: false, mes: authErr.message || 'Unauthorized' });
+        }
         if (!user.role.includes('Admin') && !user.role.includes('Academic') && !user.role.includes('Sales')) {
             return jsonRes(403, { status: false, mes: 'Bạn không có quyền truy cập chức năng này.' });
         }

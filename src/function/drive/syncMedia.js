@@ -1,18 +1,21 @@
 import connectDB from '@/config/connectDB';
 import PostCourse from '@/models/course';
 import { getDriveClient } from '@/function/drive/index';
+import { processMediaQueue } from '@/function/ai/mediaScanner';
 
 /**
  * Đồng bộ ảnh và video từ Google Drive Folder của một buổi học vào MongoDB
- * Áp dụng cơ chế Diff: Chỉ xử lý file mới để tối ưu dung lượng và băng thông Drive
+ * Áp dụng cơ chế Diff: Chỉ xử lý file mới, Video và Ảnh quét AI Gemini có hàng đợi điều tiết
  * 
  * @param {Object} params
  * @param {string} params.courseId - _id hoặc ID của khóa học
  * @param {string} params.lessonId - _id của buổi học (Detail._id)
  * @param {boolean} [params.force=false] - Buộc quét lại dù vừa quét gần đây
+ * @param {boolean} [params.retryRejected=false] - Chỉ quét lại các file từng bị từ chối chưa gán học sinh
+ * @param {boolean} [params.backgroundQueue=true] - Cho phép hàng đợi AI chạy nền không chặn UI
  * @returns {Promise<{ success: boolean, totalFiles: number, newFiles: number, detailImage: any[], videos: any[] }>}
  */
-export async function syncSessionDriveMedia({ courseId, lessonId, force = false, backgroundQueue = true }) {
+export async function syncSessionDriveMedia({ courseId, lessonId, force = false, retryRejected = false, backgroundQueue = true }) {
     await connectDB();
 
     // 1. Tìm khóa học và buổi học
@@ -63,7 +66,7 @@ export async function syncSessionDriveMedia({ courseId, lessonId, force = false,
                     type: type,
                     name: file.name,
                     taggedStudentIds: [],
-                    isGeneral: true,
+                    isGeneral: false,
                     aiScanned: false,
                     create: file.createdTime ? new Date(file.createdTime) : new Date()
                 });
@@ -79,7 +82,7 @@ export async function syncSessionDriveMedia({ courseId, lessonId, force = false,
                     embedUrl: `https://drive.google.com/file/d/${file.id}/preview`,
                     thumbnailUrl: `https://drive.google.com/thumbnail?id=${file.id}&sz=w600`,
                     taggedStudentIds: [],
-                    isGeneral: true,
+                    isGeneral: false,
                     aiScanned: false,
                     scannedAt: new Date()
                 };
@@ -90,6 +93,23 @@ export async function syncSessionDriveMedia({ courseId, lessonId, force = false,
 
         // Lưu vào DB ngay lập tức để giao diện hiển thị tức thì (< 1.5s)
         await course.save();
+
+        // 3. Pha 2: Chạy hàng đợi AI nhận diện khuôn mặt (Queue Concurrency = 2)
+        const hasUnscannedFiles = lesson.DetailImage.some(img => !img.aiScanned) || lesson.Videos.some(v => !v.aiScanned);
+        const hasRejectedFiles = retryRejected && (
+            lesson.DetailImage.some(img => img.isRejected && (!img.taggedStudentIds || img.taggedStudentIds.length === 0)) ||
+            lesson.Videos.some(v => v.isRejected && (!v.taggedStudentIds || v.taggedStudentIds.length === 0))
+        );
+        if (hasUnscannedFiles || hasRejectedFiles || force) {
+            if (backgroundQueue) {
+                // Chạy nền không chặn kết quả trả về của HTTP Request
+                processMediaQueue({ courseId: course._id.toString(), lessonId: lesson._id.toString(), force, retryRejected })
+                    .catch(e => console.warn('[Background AI Queue Error]', e.message));
+            } else {
+                // Chạy đợi tuần tự nếu được yêu cầu
+                await processMediaQueue({ courseId: course._id.toString(), lessonId: lesson._id.toString(), force, retryRejected });
+            }
+        }
 
         return {
             success: true,

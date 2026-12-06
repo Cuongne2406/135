@@ -49,6 +49,7 @@ sys-air-*.json
 # local datasets, media and scratch
 *.docx
 *.doc
+news/
 logs/*
 !logs/ablation_experiment_raw_logs.json
 !logs/latency_benchmark_10runs.json

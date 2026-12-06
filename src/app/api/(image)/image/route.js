@@ -3,6 +3,7 @@ import { Readable } from 'stream';
 import connectDB from '@/config/connectDB';
 import PostCourse from '@/models/course';
 import { getDriveClient } from '@/function/drive/index';
+import authenticate from '@/utils/authenticate';
 
 function getSimplifiedType(mimeType) {
     if (mimeType.startsWith('image/')) {
@@ -15,6 +16,11 @@ function getSimplifiedType(mimeType) {
 }
 
 export async function POST(request) {
+    try {
+        await authenticate(request);
+    } catch (authErr) {
+        return NextResponse.json({ status: 1, mes: authErr.message || 'Unauthorized' }, { status: 401 });
+    }
     await connectDB();
     try {
         const drive = await getDriveClient();
@@ -93,6 +99,11 @@ export async function POST(request) {
 }
 
 export async function PUT(request) {
+    try {
+        await authenticate(request);
+    } catch (authErr) {
+        return NextResponse.json({ status: 1, mes: authErr.message || 'Unauthorized' }, { status: 401 });
+    }
     await connectDB();
     try {
         const drive = await getDriveClient();
@@ -265,6 +276,11 @@ export async function PUT(request) {
 }
 
 export async function DELETE(request) {
+    try {
+        await authenticate(request);
+    } catch (authErr) {
+        return NextResponse.json({ status: 1, mes: authErr.message || 'Unauthorized' }, { status: 401 });
+    }
     await connectDB();
     try {
         const drive = await getDriveClient();

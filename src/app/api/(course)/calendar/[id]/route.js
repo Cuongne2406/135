@@ -3,10 +3,16 @@ import { NextResponse } from 'next/server';
 import { Types } from 'mongoose';
 import { getLessonDetailData } from '@/data/database/lesson';
 import { syncSessionDriveMedia } from '@/function/drive/syncMedia';
+import authenticate from '@/utils/authenticate';
 
 const isId = v => Types.ObjectId.isValid(v);
 
-export async function GET(_req, { params }) {
+export async function GET(req, { params }) {
+    try {
+        await authenticate(req);
+    } catch (authErr) {
+        return NextResponse.json({ success: false, message: authErr.message || 'Unauthorized' }, { status: 401 });
+    }
     const { id } = await params;
     if (!isId(id)) {
         return NextResponse.json({ success: false, message: 'ID không hợp lệ' }, { status: 400 });
@@ -41,14 +47,19 @@ export async function GET(_req, { params }) {
     }
 }
 
-export async function POST(_req, { params }) {
+export async function POST(req, { params }) {
+    try {
+        await authenticate(req);
+    } catch (authErr) {
+        return NextResponse.json({ success: false, message: authErr.message || 'Unauthorized' }, { status: 401 });
+    }
     const { id } = await params;
     if (!isId(id)) {
         return NextResponse.json({ success: false, message: 'ID không hợp lệ' }, { status: 400 });
     }
 
     try {
-        const syncResult = await syncSessionDriveMedia({ lessonId: id });
+        const syncResult = await syncSessionDriveMedia({ lessonId: id, retryRejected: true, backgroundQueue: true });
         return NextResponse.json({
             success: true,
             message: 'Đồng bộ Google Drive thành công!',

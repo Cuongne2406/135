@@ -14,3 +14,6 @@ export function getMongoUri() {
   return process.env.MongoDB_URI || process.env.MONGODB_URI || '';
 }
 
+export function getEportfolioUrl() {
+  return process.env.NEXT_PUBLIC_EPORTFOLIO_URL || '';
+}

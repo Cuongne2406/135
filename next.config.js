@@ -1,4 +1,7 @@
 module.exports = {
+    experimental: {
+        turbopackFileSystemCacheForDev: false,
+    },
     turbopack: {
         root: process.cwd(),
     },
@@ -50,4 +53,5 @@ module.exports = {
         ],
     },
     output: 'standalone',
+    serverExternalPackages: ['@vladmandic/face-api', '@tensorflow/tfjs', 'jpeg-js', 'pngjs'],
 }

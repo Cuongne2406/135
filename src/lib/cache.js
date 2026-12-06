@@ -1,4 +1,4 @@
-const cache = new Map();
+const cache = globalThis.__sysAirMemoryCache ?? (globalThis.__sysAirMemoryCache = new Map());
 
 export function cacheData(callback, tags) {
     const key = tags?.join(':') || callback.name || callback.toString();

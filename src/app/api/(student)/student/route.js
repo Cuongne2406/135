@@ -12,22 +12,22 @@ import { reloadStudent } from '@/data/actions/reload'
 import authenticate from '@/utils/authenticate'
 import { getZaloUid } from '@/function/drive/appscript'
 import { getNextStudentId } from '@/utils/studentIdGenerator'
+import { extractFaceDescriptorFromBuffer } from '@/function/ai/faceBiometrics'
 
 // Tạo học sinh mới
 export async function POST(request) {
     await connectDB();
     try {
-        const { user } = await authenticate(request);
+        let user;
+        try {
+            ({ user } = await authenticate(request));
+        } catch (authErr) {
+            return jsonRes(401, { status: false, mes: authErr.message || 'Unauthorized' });
+        }
         if (!user.role.includes('Admin') && !user.role.includes('Academic')) {
             return jsonRes(403, { status: false, mes: 'Bạn không có quyền truy cập chức năng này.' });
         }
         const formData = await request.formData();
-        const avtFolderId = process.env.GOOGLE_DRIVE_STUDENT_AVT_FOLDER_ID || '';
-        const avtFile = formData.get('Avt') || formData.get('avt');
-        let avt = '';
-        if (avtFile && typeof avtFile !== 'string' && avtFile.size > 0) {
-            avt = await uploadImageToDrive(avtFile, avtFolderId);
-        }
 
         const phone = formData.get('Phone')?.trim();
         if (phone) {
@@ -37,10 +37,25 @@ export async function POST(request) {
             }
         }
 
+        const avtFolderId = process.env.GOOGLE_DRIVE_STUDENT_AVT_FOLDER_ID || '';
+        const avtFile = formData.get('Avt') || formData.get('avt');
+        let avt = '';
+        let faceDescriptor = [];
+        if (avtFile && typeof avtFile !== 'string' && avtFile.size > 0) {
+            avt = await uploadImageToDrive(avtFile, avtFolderId);
+            try {
+                const avtBuffer = Buffer.from(await avtFile.arrayBuffer());
+                faceDescriptor = await extractFaceDescriptorFromBuffer(avtBuffer);
+            } catch (bioErr) {
+                console.warn('[POST /api/student] Trích xuất faceDescriptor thất bại:', bioErr.message);
+            }
+        }
+
         const studentId = await getNextStudentId();
         const newStudent = new PostStudent({
             ID: studentId,
             Avt: avt,
+            faceDescriptor,
             Name: formData.get('Name'),
             BD: formData.get('BD'),
             School: formData.get('School'),
@@ -72,6 +87,17 @@ export async function POST(request) {
 
 export async function PUT(request) {
     try {
+        let user;
+        try {
+            ({ user } = await authenticate(request));
+        } catch {
+            return jsonRes(401, { success: false, message: 'Unauthorized' });
+        }
+        const roles = (Array.isArray(user?.role) ? user.role : [user?.role]).map(r => String(r || '').toLowerCase().trim());
+        if (!roles.some(r => ['admin', 'academic', 'hocvu', 'sales', 'teacher'].includes(r))) {
+            return jsonRes(403, { success: false, message: 'Bạn không có quyền truy cập chức năng này.' });
+        }
+
         await connectDB();
 
         const { studentId, topicId, status, note } = await request.json();

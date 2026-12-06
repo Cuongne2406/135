@@ -2,13 +2,22 @@ import { NextResponse } from 'next/server';
 import { Readable } from 'stream';
 import connectDB from '@/config/connectDB';
 import PostCourse from '@/models/course';
+import PostStudent from '@/models/student';
 import TrialCourse from '@/models/coursetry';
 import { handleApiError } from '@/utils/apiError';
 import { getDriveClient } from '@/function/drive/index';
+import { scanSingleMedia } from '@/function/ai/mediaScanner';
+import { clearCacheByTag } from '@/lib/cache';
+import authenticate from '@/utils/authenticate';
 
 export async function POST(request) {
     await connectDB();
     try {
+        try {
+            await authenticate(request);
+        } catch {
+            return NextResponse.json({ status: 1, mes: 'Unauthorized' }, { status: 401 });
+        }
         const drive = await getDriveClient();
         const formData = await request.formData();
         const folderId = formData.get('folderId');
@@ -44,17 +53,67 @@ export async function POST(request) {
             throw new Error("Không thể lấy ID file từ Google Drive sau khi tải lên.");
         }
 
+        // --- 1b. Best-effort mở quyền đọc công khai để phụ huynh/AI đọc được ảnh ---
+        try {
+            await drive.permissions.create({
+                fileId: uploadedId,
+                requestBody: { role: 'reader', type: 'anyone' },
+                supportsAllDrives: true
+            });
+        } catch (permErr) {
+            console.warn(`[DRIVE_UPLOAD] Không thể đặt quyền public cho ${uploadedId}:`, permErr.message);
+        }
+
         // --- 2. Tạo đối tượng để lưu vào MongoDB ---
-        const newMediaObject = { id: uploadedId, type: fileType, create: new Date() };
+        const newMediaObject = {
+            id: uploadedId,
+            type: fileType,
+            name: file.name,
+            taggedStudentIds: [],
+            isGeneral: false,
+            isRejected: false,
+            aiScanned: false,
+            create: new Date()
+        };
 
         // --- 3. Cập nhật vào MongoDB ---
-        let updateResult = await PostCourse.updateOne(
-            { 'Detail.Image': folderId },
-            { $push: { 'Detail.$.DetailImage': newMediaObject } }
-        );
+        const targetCourse = await PostCourse.findOne({ 'Detail.Image': folderId })
+            .select('_id Student Detail._id Detail.Image')
+            .lean();
 
-        if (updateResult.matchedCount === 0) {
-            updateResult = await TrialCourse.updateOne(
+        if (targetCourse) {
+            const targetLesson = (targetCourse.Detail || []).find(d => d.Image === folderId);
+            if (fileType === 'image') {
+                try {
+                    const studentIds = (targetCourse.Student || []).map(s => s.ID);
+                    const enrolledStudents = await PostStudent.find({ ID: { $in: studentIds } })
+                        .select('ID Name Avt faceDescriptor')
+                        .lean();
+                    const scanResult = await scanSingleMedia({
+                        courseId: targetCourse._id.toString(),
+                        lessonId: targetLesson?._id?.toString(),
+                        fileItem: { id: uploadedId, name: file.name, type: fileType },
+                        students: enrolledStudents,
+                        rawBuffer: fileBuffer
+                    });
+                    newMediaObject.taggedStudentIds = scanResult.taggedStudentIds || [];
+                    newMediaObject.isGeneral = false;
+                    newMediaObject.isRejected = Boolean(scanResult.isRejected);
+                    newMediaObject.confidence = scanResult.confidence;
+                    newMediaObject.aiScanned = true;
+                } catch (scanErr) {
+                    console.warn(`[DRIVE_UPLOAD] Quét AI trực tiếp thất bại cho ${file.name}:`, scanErr.message);
+                }
+            }
+
+            await PostCourse.updateOne(
+                { 'Detail.Image': folderId },
+                { $push: { 'Detail.$.DetailImage': newMediaObject } }
+            );
+            clearCacheByTag(`course:${targetCourse._id}`);
+            clearCacheByTag('courses');
+        } else {
+            const updateResult = await TrialCourse.updateOne(
                 { 'sessions.folderId': folderId },
                 { $push: { 'sessions.$.images': newMediaObject } }
             );
@@ -89,6 +148,11 @@ export async function POST(request) {
  */
 export async function PUT(request) {
     try {
+        try {
+            await authenticate(request);
+        } catch {
+            return NextResponse.json({ status: 1, mes: 'Unauthorized' }, { status: 401 });
+        }
         await connectDB();
         const drive = await getDriveClient();
         const formData = await request.formData();
@@ -159,24 +223,70 @@ export async function PUT(request) {
             throw new Error("Tải lên Google Drive thất bại, không nhận được ID file mới.");
         }
 
-        // --- 3. Cập nhật ID mới vào MongoDB ---
-        let updateResult = await PostCourse.updateOne(
-            { 'Detail.DetailImage.id': oldImageId },
-            { $set: { 'Detail.$.DetailImage.$[elem].id': newImageId } },
-            { arrayFilters: [{ 'elem.id': oldImageId }] }
-        );
+        try {
+            await drive.permissions.create({
+                fileId: newImageId,
+                requestBody: { role: 'reader', type: 'anyone' },
+                supportsAllDrives: true
+            });
+        } catch (permErr) {
+            console.warn(`[DRIVE_REPLACE] Không thể đặt quyền public cho ${newImageId}:`, permErr.message);
+        }
 
-        if (updateResult.modifiedCount === 0) {
+        // --- 3. Cập nhật ID mới vào MongoDB ---
+        let updateResult;
+        if (!isTrial) {
+            const isImageFile = Boolean(newImageFile.type?.startsWith('image/'));
+            const setFields = {
+                'Detail.$.DetailImage.$[elem].id': newImageId,
+                'Detail.$.DetailImage.$[elem].name': newImageFile.name,
+                'Detail.$.DetailImage.$[elem].taggedStudentIds': [],
+                'Detail.$.DetailImage.$[elem].isGeneral': false,
+                'Detail.$.DetailImage.$[elem].isRejected': false,
+                'Detail.$.DetailImage.$[elem].aiScanned': false
+            };
+            if (isImageFile) {
+                try {
+                    const lessonDetail = course.Detail.find(detail =>
+                        detail.DetailImage.some(img => img.id === oldImageId)
+                    );
+                    const studentIds = (course.Student || []).map(s => s.ID);
+                    const enrolledStudents = await PostStudent.find({ ID: { $in: studentIds } })
+                        .select('ID Name Avt faceDescriptor')
+                        .lean();
+                    const scanResult = await scanSingleMedia({
+                        courseId: course._id.toString(),
+                        lessonId: lessonDetail?._id?.toString(),
+                        fileItem: { id: newImageId, name: newImageFile.name, type: 'image' },
+                        students: enrolledStudents,
+                        rawBuffer: fileBuffer
+                    });
+                    setFields['Detail.$.DetailImage.$[elem].taggedStudentIds'] = scanResult.taggedStudentIds || [];
+                    setFields['Detail.$.DetailImage.$[elem].isGeneral'] = false;
+                    setFields['Detail.$.DetailImage.$[elem].isRejected'] = Boolean(scanResult.isRejected);
+                    setFields['Detail.$.DetailImage.$[elem].confidence'] = scanResult.confidence;
+                    setFields['Detail.$.DetailImage.$[elem].aiScanned'] = true;
+                } catch (scanErr) {
+                    console.warn(`[DRIVE_REPLACE] Quét AI trực tiếp thất bại cho ${newImageFile.name}:`, scanErr.message);
+                }
+            }
+
+            updateResult = await PostCourse.updateOne(
+                { 'Detail.DetailImage.id': oldImageId },
+                { $set: setFields },
+                { arrayFilters: [{ 'elem.id': oldImageId }] }
+            );
+        } else {
             updateResult = await TrialCourse.updateOne(
                 { 'sessions.images.id': oldImageId },
-                { $set: { 'sessions.$[ses].images.$[img].id': newImageId } },
+                { $set: { 'sessions.$[ses].images.$[img].id': newImageId, 'sessions.$[ses].images.$[img].name': newImageFile.name } },
                 { arrayFilters: [{ 'ses.images.id': oldImageId }, { 'img.id': oldImageId }] }
             );
+        }
 
-            if (updateResult.modifiedCount === 0) {
-                await drive.files.delete({ fileId: newImageId, supportsAllDrives: true });
-                throw new Error("Không thể cập nhật ID ảnh mới vào cơ sở dữ liệu.");
-            }
+        if (updateResult.modifiedCount === 0) {
+            await drive.files.delete({ fileId: newImageId, supportsAllDrives: true });
+            throw new Error("Không thể cập nhật ID ảnh mới vào cơ sở dữ liệu.");
         }
 
         // --- 4. Xóa file cũ khỏi Google Drive ---
@@ -204,6 +314,11 @@ export async function PUT(request) {
 export async function DELETE(request) {
     await connectDB();
     try {
+        try {
+            await authenticate(request);
+        } catch {
+            return NextResponse.json({ status: 1, mes: 'Unauthorized' }, { status: 401 });
+        }
         const drive = await getDriveClient();
         const { searchParams } = new URL(request.url);
         const id = searchParams.get('id');
