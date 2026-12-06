@@ -81,11 +81,22 @@ export async function GET(request) {
             if (requestedCourseId) {
                 activeCourse = courses.find(c => String(c._id) === requestedCourseId) || courses[0];
             } else {
-                activeCourse = courses.find(c => c.Status === true) || courses[0];
+                activeCourse = courses.find(c => c.Status === false) || courses[0];
             }
 
-            // Thu thập các buổi học sắp tới trên TẤT CẢ các khóa học đang theo học
+            // Thu thập duy nhất 1 buổi học sắp tới gần nhất của mỗi khóa học
             const now = new Date();
+            const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+            const nowInVn = new Date(now.getTime() + VN_OFFSET_MS);
+            const startOfTodayVn = new Date(
+                Date.UTC(
+                    nowInVn.getUTCFullYear(),
+                    nowInVn.getUTCMonth(),
+                    nowInVn.getUTCDate(),
+                    0, 0, 0, 0
+                ) - VN_OFFSET_MS
+            );
+
             courses.forEach(c => {
                 const sInCourse = c.Student?.find(s => s.ID === student.ID);
                 const lMap = new Map();
@@ -98,15 +109,16 @@ export async function GET(request) {
                     c.Book.Topics.forEach(t => tMap.set(String(t._id), t));
                 }
 
+                const courseUpcoming = [];
                 (c.Detail || []).forEach((d, idx) => {
                     const lr = lMap.get(String(d._id)) || {};
                     const topicInfo = tMap.get(String(d.Topic)) || {};
                     const lessonDate = new Date(d.Day);
                     const checkin = lr.Checkin ?? 0;
 
-                    // Buổi học chưa diễn ra hoặc đã báo nghỉ phép trước
-                    if (lessonDate >= now && (checkin === 0 || checkin === 3)) {
-                        allUpcomingSessions.push({
+                    // Chỉ lấy các buổi từ hôm nay trở đi và chưa điểm danh có mặt/vắng không phép
+                    if (lessonDate >= startOfTodayVn && (checkin === 0 || checkin === 3)) {
+                        courseUpcoming.push({
                             _id: String(d._id),
                             index: idx + 1,
                             TopicName: topicInfo.Name || 'Chủ đề buổi học',
@@ -125,6 +137,12 @@ export async function GET(request) {
                         });
                     }
                 });
+
+                // Chỉ lấy đúng 1 buổi học gần nhất của khóa này
+                if (courseUpcoming.length > 0) {
+                    courseUpcoming.sort((a, b) => new Date(a.Day) - new Date(b.Day));
+                    allUpcomingSessions.push(courseUpcoming[0]);
+                }
             });
 
             // Sắp xếp các buổi học sắp tới theo thứ tự thời gian gần nhất
@@ -169,7 +187,13 @@ export async function GET(request) {
                     CmtFn: lr.CmtFn || '',
                     Note: lr.Note || '',
                     StudentImages: (lr.Image || []).map(img => img.id),
-                    DetailImages: (d.DetailImage || []).map(img => img.id),
+                    DetailImages: (d.DetailImage || [])
+                        .filter(img => {
+                            if (!img || img.isRejected === true || img.aiScanned === false) return false;
+                            const tagged = Array.isArray(img.taggedStudentIds) ? img.taggedStudentIds : [];
+                            return tagged.includes(student.ID) || (img.isGeneral === true && tagged.length === 0);
+                        })
+                        .map(img => img.id),
                     canLeaveRequest: isLeaveRequestAllowed(d.Day, d.Time).allowed,
                     isPast: lessonDate < now
                 };
@@ -189,8 +213,10 @@ export async function GET(request) {
             const pastLessons = lessons.filter(l => (l.Checkin > 0 && l.Checkin !== 3) || l.isPast);
             latestSession = pastLessons.length > 0 ? pastLessons[pastLessons.length - 1] : lessons[0] || null;
 
-            // Tìm buổi học tiếp theo của khóa này
-            const upcomingLessons = lessons.filter(l => !l.isPast && (l.Checkin === 0 || l.Checkin === 3));
+            // Tìm duy nhất 1 buổi học sắp tới gần nhất của khóa đang chọn
+            const upcomingLessons = lessons
+                .filter(l => new Date(l.Day) >= startOfTodayVn && (l.Checkin === 0 || l.Checkin === 3))
+                .sort((a, b) => new Date(a.Day) - new Date(b.Day));
             nextSession = upcomingLessons.length > 0 ? upcomingLessons[0] : null;
         }
 

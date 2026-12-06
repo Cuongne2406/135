@@ -8,12 +8,11 @@ export function ProfileDefault(name) {
         Tôi thích từng bước của quá trình học tập AI ROBOTIC Từ lý thuyết đến lắp ráp robot rồi đến lập trình mô hình.`,
         Present: [],
         Skill: {
-            "Sự tiến bộ và Phát triển": "100",
-            "Kỹ năng giao tiếp": "100",
-            "Diễn giải vấn đề": "100",
-            "Tự tin năng động": "100",
-            "Đổi mới sáng tạo": "100",
-            "Giao lưu hợp tác": "100"
+            "Tư duy Thuật toán & Logic": "85%",
+            "Kỹ năng Thao tác & Lắp ráp": "85%",
+            "Thuyết trình & Báo cáo": "85%",
+            "Tinh thần Đồng đội": "85%",
+            "Sáng tạo & Cải tiến": "85%"
         }
     }
 }

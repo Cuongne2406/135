@@ -60,6 +60,12 @@ export async function GET(request, { params }) {
             .lean();
 
         const studentInCourse = course.Student?.find(s => s.ID === decoded.activeStudentId);
+        if (!studentInCourse) {
+            return NextResponse.json({
+                success: false,
+                mes: 'Bạn không có quyền truy cập buổi học của khóa này.'
+            }, { status: 403 });
+        }
         const learnEntry = studentInCourse?.Learn?.find(lr => String(lr.Lesson) === String(lessonId)) || {};
 
         // Tìm thông tin chủ đề bài học
@@ -101,8 +107,10 @@ export async function GET(request, { params }) {
                             embedUrl: embedUrl,
                             thumbnailUrl: thumb,
                             type: 'video',
-                            taggedStudentIds: [],
-                            isGeneral: true
+                            taggedStudentIds: item?.taggedStudentIds || [],
+                            isGeneral: item?.aiScanned === false ? false : (item?.isGeneral ?? (item?.taggedStudentIds?.length ? false : true)),
+                            isRejected: item?.isRejected === true,
+                            aiScanned: item?.aiScanned
                         });
                     }
                 } else {
@@ -110,9 +118,10 @@ export async function GET(request, { params }) {
                         id: itemId,
                         url: itemId.startsWith('/') || itemId.startsWith('http') ? itemId : `https://lh3.googleusercontent.com/d/${itemId}`,
                         taggedStudentIds: item?.taggedStudentIds || [],
-                        isGeneral: item?.isGeneral ?? (item?.taggedStudentIds?.length ? false : true),
+                        isGeneral: item?.aiScanned === false ? false : (item?.isGeneral ?? (item?.taggedStudentIds?.length ? false : true)),
                         isPersonal: item?.isPersonal || false,
-                        isRejected: item?.isRejected === true
+                        isRejected: item?.isRejected === true,
+                        aiScanned: item?.aiScanned
                     });
                 }
             });
@@ -130,7 +139,7 @@ export async function GET(request, { params }) {
                         embedUrl: v.embedUrl || `https://drive.google.com/file/d/${vidId}/preview`,
                         thumbnailUrl: v.thumbnailUrl || `https://drive.google.com/thumbnail?id=${vidId}&sz=w600`,
                         taggedStudentIds: v.taggedStudentIds || [],
-                        isGeneral: v.isGeneral ?? true,
+                        isGeneral: v.aiScanned === false ? false : (v.isGeneral ?? true),
                         isRejected: v.isRejected === true,
                         aiScanned: v.aiScanned || false,
                         type: 'video'
@@ -153,14 +162,32 @@ export async function GET(request, { params }) {
                     if (Array.isArray(syncResult.detailImage)) {
                         syncResult.detailImage.forEach(img => {
                             if (img.type === 'image' && !photos.some(p => p.id === img.id)) {
-                                photos.push({ id: img.id, url: `https://lh3.googleusercontent.com/d/${img.id}` });
+                                photos.push({
+                                    id: img.id,
+                                    url: `https://lh3.googleusercontent.com/d/${img.id}`,
+                                    taggedStudentIds: img.taggedStudentIds || [],
+                                    isGeneral: img.aiScanned === false ? false : Boolean(img.isGeneral),
+                                    isRejected: img.isRejected === true,
+                                    aiScanned: img.aiScanned ?? false
+                                });
                             }
                         });
                     }
                     if (Array.isArray(syncResult.videos)) {
                         syncResult.videos.forEach(v => {
-                            if (!videos.some(existing => existing.id === v.id)) {
-                                videos.push(v);
+                            const vidId = v.id || v.driveFileId;
+                            if (vidId && !videos.some(existing => existing.id === vidId)) {
+                                videos.push({
+                                    id: vidId,
+                                    name: v.name || 'Video buổi học',
+                                    embedUrl: v.embedUrl || `https://drive.google.com/file/d/${vidId}/preview`,
+                                    thumbnailUrl: v.thumbnailUrl || `https://drive.google.com/thumbnail?id=${vidId}&sz=w600`,
+                                    taggedStudentIds: v.taggedStudentIds || [],
+                                    isGeneral: v.aiScanned === false ? false : Boolean(v.isGeneral),
+                                    isRejected: v.isRejected === true,
+                                    aiScanned: v.aiScanned ?? false,
+                                    type: 'video'
+                                });
                             }
                         });
                     }
@@ -223,8 +250,8 @@ export async function GET(request, { params }) {
             const isTagged = Array.isArray(p.taggedStudentIds) && p.taggedStudentIds.includes(activeStudentId);
             const isPersonal = p.isPersonal === true || (Array.isArray(p.taggedStudentIds) && p.taggedStudentIds.length === 1 && isTagged);
             const isGroup = Array.isArray(p.taggedStudentIds) && p.taggedStudentIds.length >= 2 && isTagged;
-            // Chỉ xem là ảnh chung nếu KHÔNG bị gắn thẻ độc quyền cho học sinh khác
-            const isGeneral = p.isGeneral === true && (!Array.isArray(p.taggedStudentIds) || p.taggedStudentIds.length === 0);
+            // Chỉ xem là ảnh chung nếu đã quét AI (không phải aiScanned === false) và KHÔNG bị gắn thẻ độc quyền cho học sinh khác
+            const isGeneral = p.aiScanned !== false && p.isGeneral === true && (!Array.isArray(p.taggedStudentIds) || p.taggedStudentIds.length === 0);
 
             if (isTagged || isPersonal || isGeneral) {
                 filteredPhotos.push({
@@ -241,8 +268,8 @@ export async function GET(request, { params }) {
             const isTagged = Array.isArray(v.taggedStudentIds) && v.taggedStudentIds.includes(activeStudentId);
             const isPersonal = v.isPersonal === true || (Array.isArray(v.taggedStudentIds) && v.taggedStudentIds.length === 1 && isTagged);
             const isGroup = Array.isArray(v.taggedStudentIds) && v.taggedStudentIds.length >= 2 && isTagged;
-            // Chỉ xem là video chung nếu KHÔNG bị gắn thẻ độc quyền cho học sinh khác
-            const isGeneral = v.isGeneral === true && (!Array.isArray(v.taggedStudentIds) || v.taggedStudentIds.length === 0);
+            // Chỉ xem là video chung nếu đã quét AI (không phải aiScanned === false) và KHÔNG bị gắn thẻ độc quyền cho học sinh khác
+            const isGeneral = v.aiScanned !== false && v.isGeneral === true && (!Array.isArray(v.taggedStudentIds) || v.taggedStudentIds.length === 0);
 
             if (isTagged || isPersonal || isGeneral) {
                 filteredVideos.push({

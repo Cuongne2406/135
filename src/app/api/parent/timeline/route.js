@@ -58,7 +58,7 @@ export async function GET(request) {
         if (requestedCourseId) {
             activeCourse = courses.find(c => String(c._id) === requestedCourseId) || courses[0];
         } else {
-            activeCourse = courses.find(c => c.Status === true) || courses[0];
+            activeCourse = courses.find(c => c.Status === false) || courses[0];
         }
 
         const studentInCourse = activeCourse.Student?.find(s => s.ID === student.ID);
@@ -92,7 +92,11 @@ export async function GET(request) {
                 Checkin: lr.Checkin ?? 0,
                 CmtFn: lr.CmtFn || '',
                 hasFeedback: Boolean(lr.CmtFn || (lr.Cmt && lr.Cmt.length > 0)),
-                photoCount: (d.DetailImage?.length || 0) + (lr.Image?.length || 0),
+                photoCount: (d.DetailImage || []).filter(img => {
+                    if (!img || img.isRejected === true || img.aiScanned === false) return false;
+                    const tagged = Array.isArray(img.taggedStudentIds) ? img.taggedStudentIds : [];
+                    return tagged.includes(student.ID) || (img.isGeneral === true && tagged.length === 0);
+                }).length + (lr.Image?.length || 0),
                 absenceReason: lr.absenceReason || '',
                 isPast: isPast
             };

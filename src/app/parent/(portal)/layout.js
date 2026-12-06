@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import Image from 'next/image';
-import { Home, Calendar, LogOut, ChevronDown, Check, User } from 'lucide-react';
+import { Home, Calendar, Award, LogOut, ChevronDown, Check, User } from 'lucide-react';
 import { ParentProvider, useParent } from './context';
 
 function ParentLayoutInner({ children }) {
@@ -15,6 +15,7 @@ function ParentLayoutInner({ children }) {
     const navItems = [
         { label: 'Trang chủ', href: '/parent', icon: Home, exact: true },
         { label: 'Lộ trình', href: '/parent/timeline', icon: Calendar },
+        { label: 'Kỷ yếu', href: '/parent/showcase', icon: Award },
     ];
 
     if (loading) {

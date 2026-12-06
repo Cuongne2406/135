@@ -111,8 +111,9 @@ export async function POST(request) {
         }).sort({ createdAt: -1 }).lean();
 
         const currentStatus = existingMakeup?.makeupStatus || existingLearn?.makeupStatus || 'NOT_REQUIRED';
+        const isResubmitAfterCancel = currentStatus === 'MAKEUP_CANCELLED';
 
-        if (!existingMakeup && currentStatus === 'NOT_REQUIRED') {
+        if ((!existingMakeup && currentStatus === 'NOT_REQUIRED') || isResubmitAfterCancel) {
             if (!isValidInitialStatus('MAKEUP_PENDING')) {
                 return NextResponse.json({
                     success: false,
@@ -145,7 +146,8 @@ export async function POST(request) {
         await course.save();
 
         // 3. Tự động ghi nhận / cập nhật vào MakeupSession để Học vụ tiện theo dõi
-        if (existingMakeup) {
+        // Nếu phiên trước đã bị hủy (MAKEUP_CANCELLED), tạo mới bản ghi MakeupSession để giữ lại lịch sử audit
+        if (existingMakeup && !isResubmitAfterCancel) {
             await MakeupSession.findByIdAndUpdate(
                 existingMakeup._id,
                 {
@@ -165,7 +167,9 @@ export async function POST(request) {
                 makeupStatus: 'MAKEUP_PENDING',
                 originalDate: lesson.Day,
                 absenceReason: fullReason,
-                note: 'Phụ huynh gửi đơn xin nghỉ trực tuyến từ Sổ liên lạc'
+                note: isResubmitAfterCancel
+                    ? 'Phụ huynh gửi lại đơn xin nghỉ trực tuyến sau khi hủy đơn trước'
+                    : 'Phụ huynh gửi đơn xin nghỉ trực tuyến từ Sổ liên lạc'
             });
         }
 
