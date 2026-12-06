@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import SkeletonTable from '@/components/ui/SkeletonTable'
 import EmptyState from '@/components/ui/EmptyState'
+import { isValidTransition, isTerminalStatus } from '@/lib/makeupFsm'
 
 const statusMap = {
     MAKEUP_PENDING: { label: 'Chờ xếp lịch bù', color: 'bg-[#fffbeb] text-[#b45309] border border-[#fde68a]' },
@@ -31,7 +32,7 @@ export default function MakeupPage() {
         note: '',
     })
     const [saving, setSaving] = useState(false)
-    const [msg, setMsg] = useState('')
+    const [msg, setMsg] = useState(null)
 
     const fetchSessions = useCallback(async () => {
         setLoading(true)
@@ -39,11 +40,16 @@ export default function MakeupPage() {
             const params = new URLSearchParams()
             if (statusFilter) params.set('status', statusFilter)
             const res = await fetch(`/api/academic/makeup-sessions?${params}`)
-            const json = await res.json()
+            const json = await res.json().catch(() => ({}))
+            if (!res.ok) {
+                setMsg({ text: json.error || 'Không thể tải danh sách học bù.', isError: true })
+                setSessions([])
+                return
+            }
             setSessions(json.items || [])
         } catch (err) {
             console.error(err)
-            setMsg('Không thể tải danh sách học bù. Vui lòng kiểm tra kết nối mạng.')
+            setMsg({ text: 'Không thể tải danh sách học bù. Vui lòng kiểm tra kết nối mạng.', isError: true })
         } finally {
             setLoading(false)
         }
@@ -59,15 +65,15 @@ export default function MakeupPage() {
                 body: JSON.stringify({ makeupStatus: newStatus }),
             })
             if (res.ok) {
-                setMsg('Cập nhật trạng thái thành công')
+                setMsg({ text: 'Cập nhật trạng thái thành công', isError: false })
                 fetchSessions()
             } else {
                 const err = await res.json().catch(() => ({}))
-                setMsg(err.error || 'Không thể cập nhật trạng thái học bù')
+                setMsg({ text: err.error || 'Không thể cập nhật trạng thái học bù', isError: true })
             }
         } catch (err) {
             console.error(err)
-            setMsg('Lỗi khi cập nhật')
+            setMsg({ text: 'Lỗi khi cập nhật', isError: true })
         }
     }
 
@@ -77,15 +83,15 @@ export default function MakeupPage() {
             const res = await fetch(`/api/academic/makeup-sessions/${id}`, { method: 'DELETE' })
             if (res.ok) {
                 const json = await res.json().catch(() => ({}))
-                setMsg(json.message || 'Đã hủy phiên học bù')
+                setMsg({ text: json.message || 'Đã hủy phiên học bù', isError: false })
                 fetchSessions()
             } else {
                 const err = await res.json().catch(() => ({}))
-                setMsg(err.error || 'Không thể xóa/hủy phiên học bù ở trạng thái hiện tại')
+                setMsg({ text: err.error || 'Không thể xóa/hủy phiên học bù ở trạng thái hiện tại', isError: true })
             }
         } catch (err) {
             console.error(err)
-            setMsg('Lỗi khi xóa phiên học bù: ' + (err.message || 'Lỗi mạng'))
+            setMsg({ text: 'Lỗi khi xóa phiên học bù: ' + (err.message || 'Lỗi mạng'), isError: true })
         }
     }
 
@@ -99,22 +105,22 @@ export default function MakeupPage() {
                 body: JSON.stringify(formData),
             })
             if (res.ok) {
-                setMsg('Tạo yêu cầu học bù thành công')
+                setMsg({ text: 'Tạo yêu cầu học bù thành công', isError: false })
                 setShowForm(false)
                 setFormData({ courseId: '', lessonId: '', studentId: '', makeupDate: '', makeupTime: '', contentToMakeup: '', note: '' })
                 fetchSessions()
             } else {
-                const err = await res.json()
-                setMsg(err.error || 'Lỗi khi tạo')
+                const err = await res.json().catch(() => ({}))
+                setMsg({ text: err.error || 'Lỗi khi tạo', isError: true })
             }
         } catch (err) {
-            setMsg(err.message)
+            setMsg({ text: err.message, isError: true })
         } finally {
             setSaving(false)
         }
     }
 
-    const filters = ['', 'MAKEUP_PENDING', 'MAKEUP_SCHEDULED', 'MAKEUP_COMPLETED', 'MAKEUP_ABSENT', 'MAKEUP_EXPIRED']
+    const filters = ['', 'MAKEUP_REQUIRED', 'MAKEUP_PENDING', 'MAKEUP_SCHEDULED', 'MAKEUP_COMPLETED', 'MAKEUP_ABSENT', 'MAKEUP_EXPIRED', 'MAKEUP_CANCELLED']
 
     return (
         <div className="flex flex-col gap-4 p-4">
@@ -126,9 +132,9 @@ export default function MakeupPage() {
             </div>
 
             {msg && (
-                <div className="px-4 py-2 rounded bg-[#e8f5e9] text-[#2e7d32] text-sm flex justify-between items-center">
-                    <span>{msg}</span>
-                    <button onClick={() => setMsg('')} className="text-[#2e7d32]">&times;</button>
+                <div className={`px-4 py-2 rounded text-sm flex justify-between items-center ${msg.isError ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-[#e8f5e9] text-[#2e7d32]'}`}>
+                    <span>{msg.text}</span>
+                    <button onClick={() => setMsg(null)} className={msg.isError ? 'text-rose-700' : 'text-[#2e7d32]'}>&times;</button>
                 </div>
             )}
 
@@ -193,21 +199,27 @@ export default function MakeupPage() {
                                         <td className="p-3">
                                             <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${st.color}`}>{st.label}</span>
                                         </td>
-                                        <td className="p-3 flex gap-1.5 items-center">
-                                            {s.makeupStatus === 'MAKEUP_PENDING' && (
+                                        <td className="p-3 flex gap-1.5 items-center flex-wrap">
+                                            {s.makeupStatus !== 'MAKEUP_SCHEDULED' && isValidTransition(s.makeupStatus, 'MAKEUP_SCHEDULED') && (
                                                 <button onClick={() => handleStatusChange(s._id, 'MAKEUP_SCHEDULED')}
                                                     className="text-xs px-2.5 py-1 rounded-md font-medium bg-[var(--main_d)] text-white hover:bg-[var(--main_b)] transition-colors">Xếp lịch</button>
                                             )}
                                             {s.makeupStatus === 'MAKEUP_SCHEDULED' && (
-                                                <button onClick={() => handleStatusChange(s._id, 'MAKEUP_COMPLETED')}
-                                                    className="text-xs px-2.5 py-1 rounded-md font-medium bg-emerald-700 text-white hover:bg-emerald-800 transition-colors">Xác nhận học</button>
+                                                <>
+                                                    <button onClick={() => handleStatusChange(s._id, 'MAKEUP_COMPLETED')}
+                                                        className="text-xs px-2.5 py-1 rounded-md font-medium bg-emerald-700 text-white hover:bg-emerald-800 transition-colors">Xác nhận học</button>
+                                                    <button onClick={() => handleStatusChange(s._id, 'MAKEUP_ABSENT')}
+                                                        className="text-xs px-2.5 py-1 rounded-md font-medium bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition-colors">Vắng buổi bù</button>
+                                                </>
                                             )}
-                                            {['MAKEUP_PENDING', 'MAKEUP_SCHEDULED'].includes(s.makeupStatus) && (
+                                            {isValidTransition(s.makeupStatus, 'MAKEUP_CANCELLED') && (
                                                 <button onClick={() => handleStatusChange(s._id, 'MAKEUP_CANCELLED')}
                                                     className="text-xs px-2 py-1 rounded-md font-medium bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors">Hủy</button>
                                             )}
-                                            <button onClick={() => handleDelete(s._id)}
-                                                className="text-xs px-2 py-1 rounded-md font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors">Xóa</button>
+                                            {!isTerminalStatus(s.makeupStatus) && (
+                                                <button onClick={() => handleDelete(s._id)}
+                                                    className="text-xs px-2 py-1 rounded-md font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors">Xóa</button>
+                                            )}
                                             {s.course?._id && (
                                                 <Link href={`/course/${s.course._id}`} className="text-xs px-2 py-1 rounded-md font-medium bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100 transition-colors">
                                                     Khóa học

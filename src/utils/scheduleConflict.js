@@ -44,6 +44,18 @@ export function isTimeOverlapping(rangeA, rangeB) {
     return rangeA.start < rangeB.end && rangeB.start < rangeA.end;
 }
 
+function toVnDateKey(dateInput) {
+    if (!dateInput) return null;
+    const d = new Date(dateInput);
+    if (isNaN(d.getTime())) return null;
+    const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+    const vn = new Date(d.getTime() + VN_OFFSET_MS);
+    const y = vn.getUTCFullYear();
+    const m = String(vn.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(vn.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
 /**
  * Lấy mốc bắt đầu và kết thúc của một ngày Dương lịch (00:00:00 - 23:59:59.999) theo múi giờ Việt Nam (UTC+7)
  */
@@ -81,8 +93,9 @@ export function getDayBounds(dateInput) {
     const start = new Date(Math.min(vnStart.getTime(), utcStart.getTime()));
     const end = new Date(Math.max(vnEnd.getTime(), utcEnd.getTime()));
     const formatted = `${String(day).padStart(2, '0')}/${String(m + 1).padStart(2, '0')}/${y}`;
+    const vnDateKey = `${y}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
-    return { start, end, formatted };
+    return { start, end, formatted, vnDateKey };
 }
 
 /**
@@ -155,6 +168,7 @@ export async function checkScheduleConflict({
     ]);
 
     for (const sess of courseSessions) {
+        if (toVnDateKey(sess.day) !== bounds.vnDateKey) continue;
         const sessRange = parseTimeRange(sess.time);
         if (isTimeOverlapping(reqRange, sessRange)) {
             if (roomOid && sess.room && String(sess.room) === String(roomOid)) {
@@ -199,6 +213,7 @@ export async function checkScheduleConflict({
     ]);
 
     for (const sess of trialSessions) {
+        if (toVnDateKey(sess.day) !== bounds.vnDateKey) continue;
         const sessRange = parseTimeRange(sess.time);
         if (isTimeOverlapping(reqRange, sessRange)) {
             if (roomOid && sess.room && String(sess.room) === String(roomOid)) {
@@ -221,7 +236,7 @@ export async function checkScheduleConflict({
     // 3. Kiểm tra trong Lớp học bù (MakeupSession)
     const makeupFilter = {
         makeupDate: { $gte: bounds.start, $lte: bounds.end },
-        makeupStatus: { $nin: ['MAKEUP_CANCELLED', 'NOT_REQUIRED'] },
+        makeupStatus: { $nin: ['MAKEUP_CANCELLED', 'NOT_REQUIRED', 'MAKEUP_EXPIRED', 'MAKEUP_ABSENT'] },
         ...(excludeMakeupId && mongoose.Types.ObjectId.isValid(excludeMakeupId)
             ? { _id: { $ne: new mongoose.Types.ObjectId(excludeMakeupId) } }
             : {})
@@ -230,6 +245,7 @@ export async function checkScheduleConflict({
     const makeupSessions = await MakeupSession.find(makeupFilter).populate('course', 'ID Name').lean();
 
     for (const sess of makeupSessions) {
+        if (toVnDateKey(sess.makeupDate) !== bounds.vnDateKey) continue;
         const sessRange = parseTimeRange(sess.makeupTime);
         if (isTimeOverlapping(reqRange, sessRange)) {
             if (roomOid && sess.makeupRoom && String(sess.makeupRoom) === String(roomOid)) {

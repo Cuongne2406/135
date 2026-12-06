@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server'
 import connectDB from '@/config/connectDB'
 import PostCourse from '@/models/course'
 import TrialCourse from '@/models/coursetry'
-import mongoose from 'mongoose'
+import NotificationSetting from '@/models/notificationSetting'
+import authenticate from '@/utils/authenticate'
+import { getLessonEndTime } from '@/function/notificationEngine'
 
 function getTodayRange() {
     const now = new Date()
@@ -11,10 +13,32 @@ function getTodayRange() {
     return { start, end, now }
 }
 
-export async function GET() {
+export async function GET(req) {
     try {
+        let user
+        try {
+            ;({ user } = await authenticate(req))
+        } catch {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+        }
+
+        const roles = (Array.isArray(user?.role) ? user.role : [user?.role])
+            .map(r => String(r || '').toLowerCase().trim())
+        const allowedRoles = ['admin', 'academic', 'hocvu', 'teacher']
+        if (!roles.some(r => allowedRoles.includes(r))) {
+            return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+        }
+
         await connectDB()
         const { start, end, now } = getTodayRange()
+
+        const settingDocs = await NotificationSetting.find({
+            key: { $in: ['sla_reminder_minutes', 'sla_incident_minutes'] }
+        }).lean()
+        const settingMap = {}
+        settingDocs.forEach(s => { settingMap[s.key] = Number(s.value) })
+        const reminderMinutes = Number.isFinite(settingMap.sla_reminder_minutes) ? settingMap.sla_reminder_minutes : 30
+        const incidentMinutes = Number.isFinite(settingMap.sla_incident_minutes) ? settingMap.sla_incident_minutes : 120
 
         const agg = PostCourse.aggregate([
             { $match: { 'Detail.Day': { $gte: start, $lt: end } } },
@@ -39,20 +63,39 @@ export async function GET() {
                             amount: 90
                         }
                     },
-                    studentCount: { $size: '$Student' },
+                    studentCount: { $size: { $ifNull: ['$Student', []] } },
                     checkedStudents: {
                         $size: {
                             $filter: {
-                                input: '$Student',
+                                input: { $ifNull: ['$Student', []] },
                                 as: 'st',
                                 cond: {
                                     $gt: [
-                                        { $size: { $ifNull: ['$$st.Learn', []] } },
+                                        {
+                                            $size: {
+                                                $filter: {
+                                                    input: { $ifNull: ['$$st.Learn', []] },
+                                                    as: 'lr',
+                                                    cond: {
+                                                        $and: [
+                                                            { $eq: ['$$lr.Lesson', '$Detail._id'] },
+                                                            { $ne: [{ $ifNull: ['$$lr.Checkin', 0] }, 0] }
+                                                        ]
+                                                    }
+                                                }
+                                            }
+                                        },
                                         0
                                     ]
                                 }
                             }
                         }
+                    },
+                    hasResource: {
+                        $or: [
+                            { $gt: [{ $size: { $ifNull: ['$Detail.DetailImage', []] } }, 0] },
+                            { $gt: [{ $size: { $ifNull: ['$Detail.Videos', []] } }, 0] }
+                        ]
                     }
                 }
             },
@@ -69,7 +112,9 @@ export async function GET() {
                     teacherName: '$teacher.name',
                     teacherId: '$Detail.Teacher',
                     totalStudents: '$studentCount',
-                    checkedStudents: 1
+                    checkedStudents: 1,
+                    hasResource: 1,
+                    isTrial: { $literal: false }
                 }
             }
         ])
@@ -107,7 +152,9 @@ export async function GET() {
                                 cond: { $eq: ['$$st.checkin', true] }
                             }
                         }
-                    }
+                    },
+                    hasResource: { $literal: true },
+                    isTrial: { $literal: true }
                 }
             }
         ])
@@ -121,16 +168,31 @@ export async function GET() {
         let slaWarning = 0, slaViolation = 0
 
         for (const s of sessions) {
-            const startTime = new Date(s.lessonDay)
-            const endTime = new Date(startTime.getTime() + 90 * 60 * 1000)
+            const endTime = getLessonEndTime(s.lessonDay, s.lessonTime)
+                || new Date(new Date(s.lessonDay).getTime() + 90 * 60 * 1000)
+            const startTime = new Date(endTime.getTime() - 90 * 60 * 1000)
 
             if (now < startTime) scheduled++
             else if (now >= startTime && now <= endTime) inProgress++
             else {
                 ended++
                 const hasCheckin = s.checkedStudents > 0
-                if (hasCheckin) completed++
-                else waitingReport++
+                if (s.isTrial) {
+                    if (hasCheckin) completed++
+                    else waitingReport++
+                } else {
+                    const hasJournal = Boolean(s.lessonNote && String(s.lessonNote).trim())
+                    const hasResource = Boolean(s.hasResource)
+                    const isComplete = hasCheckin && hasJournal && hasResource
+                    if (isComplete) {
+                        completed++
+                    } else {
+                        waitingReport++
+                        const lateMinutes = Math.round((now - endTime) / 60000)
+                        if (lateMinutes >= incidentMinutes) slaViolation++
+                        else if (lateMinutes >= reminderMinutes) slaWarning++
+                    }
+                }
             }
         }
 

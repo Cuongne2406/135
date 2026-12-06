@@ -138,6 +138,12 @@ export async function POST(req) {
           ['MAKEUP_SCHEDULED', 'MAKEUP_COMPLETED', 'MAKEUP_ABSENT', 'MAKEUP_EXPIRED'].includes(currentMakeupStatus) ||
           (currentMakeupStatus === 'MAKEUP_CANCELLED' && !canCreateNewAfterParentCancel);
 
+        // Layer 1 Immutability: không ghi đè Checkin (2/3 -> 1/0) khi trạng thái học bù đã bị khóa/kết thúc
+        const preserveLayer1Absence = isLockedStatus && (previousCheckin === 2 || previousCheckin === 3) && (isPresent || isUnchecked);
+        if (preserveLayer1Absence) {
+          delete updateFields['Student.$[stu].Learn.$[les].Checkin'];
+        }
+
         if (isAbsent) {
           // Bảng 2 quy định: Checkin = 2 -> MAKEUP_REQUIRED (vắng không phép), Checkin = 3 -> MAKEUP_PENDING (vắng có phép)
           const targetStatus = checkinNum === 3 ? 'MAKEUP_PENDING' : 'MAKEUP_REQUIRED';
@@ -216,8 +222,8 @@ export async function POST(req) {
           { arrayFilters: [{ 'stu.ID': a.studentId }, { 'les.Lesson': sessionIdObj }] }
         );
 
-        // Kích hoạt thông báo Zalo Điểm danh tức thì khi đã điểm danh (bỏ qua checkin = 0)
-        if (checkinNum !== 0) {
+        // Kích hoạt thông báo Zalo Điểm danh tức thì khi đã điểm danh (bỏ qua checkin = 0 hoặc bị khóa Layer 1)
+        if (checkinNum !== 0 && !preserveLayer1Absence) {
           sendInstantCheckinZaloNotification({
             studentId: a.studentId,
             courseId: course._id,

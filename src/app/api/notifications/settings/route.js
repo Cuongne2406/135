@@ -2,11 +2,19 @@ import { NextResponse } from 'next/server';
 import connectDB from '@/config/connectDB';
 import authenticate from '@/utils/authenticate';
 import { getNotificationSettings, updateNotificationSetting } from '@/services/notification.service';
+import { invalidateNotificationSettingsCache } from '@/function/notificationEngine';
 import NotificationTemplate from '@/models/notificationTemplate';
+
+const ALLOWED_SETTINGS_ROLES = ['admin', 'academic', 'hocvu'];
 
 export async function GET(request) {
     try {
-        const { user } = await authenticate(request);
+        let user;
+        try {
+            ({ user } = await authenticate(request));
+        } catch {
+            return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+        }
         if (!user) {
             return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
         }
@@ -29,8 +37,15 @@ export async function GET(request) {
 
 async function handleUpdateSettings(request) {
     try {
-        const { user } = await authenticate(request);
-        if (!user || (!user.role?.includes('Admin') && !user.role?.includes('Academic'))) {
+        let user;
+        try {
+            ({ user } = await authenticate(request));
+        } catch {
+            return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+        }
+        const roles = (Array.isArray(user?.role) ? user.role : [user?.role])
+            .map(r => String(r || '').toLowerCase().trim());
+        if (!user || !roles.some(r => ALLOWED_SETTINGS_ROLES.includes(r))) {
             return NextResponse.json({ success: false, error: 'Bạn không có quyền thay đổi cấu hình thông báo.' }, { status: 403 });
         }
 
@@ -49,6 +64,8 @@ async function handleUpdateSettings(request) {
                 await updateNotificationSetting(key, value, user._id);
             }
         }
+
+        invalidateNotificationSettingsCache();
 
         const updatedSettings = await getNotificationSettings();
         return NextResponse.json({

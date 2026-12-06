@@ -24,17 +24,33 @@ export async function expireOverdueMakeupSessions() {
 
     if (!overdueSessions || overdueSessions.length === 0) return 0
 
+    const overdueIds = overdueSessions.map(s => s._id)
+    const expiryNote = 'Tự động chuyển quá hạn sau 30 ngày từ ngày vắng gốc'
+
     await MakeupSession.updateMany(
         {
-            makeupStatus: { $in: eligibleStatuses },
-            originalDate: { $lt: thirtyDaysAgo }
+            _id: { $in: overdueIds },
+            makeupStatus: { $in: eligibleStatuses }
         },
-        {
-            $set: {
-                makeupStatus: 'MAKEUP_EXPIRED',
-                note: 'Tự động chuyển quá hạn sau 30 ngày từ ngày vắng gốc'
+        [
+            {
+                $set: {
+                    makeupStatus: 'MAKEUP_EXPIRED',
+                    note: {
+                        $cond: [
+                            {
+                                $gt: [
+                                    { $strLenCP: { $trim: { input: { $ifNull: ['$note', ''] } } } },
+                                    0
+                                ]
+                            },
+                            { $concat: ['$note', ' | ', expiryNote] },
+                            expiryNote
+                        ]
+                    }
+                }
             }
-        }
+        ]
     )
 
     for (const session of overdueSessions) {
@@ -63,8 +79,28 @@ export async function expireOverdueMakeupSessions() {
     return overdueSessions.length
 }
 
+const ALLOWED_MAKEUP_ROLES = ['admin', 'academic', 'hocvu', 'teacher']
+
+async function authorizeMakeupRequest(req) {
+    let auth
+    try {
+        auth = await authenticate(req)
+    } catch {
+        return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) }
+    }
+    const roles = (Array.isArray(auth?.user?.role) ? auth.user.role : [auth?.user?.role])
+        .map(r => String(r || '').toLowerCase().trim())
+    if (!roles.some(r => ALLOWED_MAKEUP_ROLES.includes(r))) {
+        return { error: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) }
+    }
+    return { auth }
+}
+
 export async function GET(req) {
     try {
+        const { error } = await authorizeMakeupRequest(req)
+        if (error) return error
+
         const { searchParams } = new URL(req.url)
         const status = searchParams.get('status')
         const courseId = searchParams.get('courseId')
@@ -108,8 +144,8 @@ export async function GET(req) {
 
 export async function POST(req) {
     try {
-        const auth = await authenticate(req)
-        if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+        const { auth, error } = await authorizeMakeupRequest(req)
+        if (error) return error
 
         const body = await req.json()
         const { courseId, lessonId, studentId, ...rest } = body
@@ -126,6 +162,14 @@ export async function POST(req) {
         }
 
         await connectDB()
+
+        // Default originalDate from lesson.Day (fallback new Date()) so 30-day auto-expiry works
+        let resolvedOriginalDate = rest.originalDate
+        if (!resolvedOriginalDate) {
+            const courseDoc = await PostCourse.findById(courseId).select('Detail._id Detail.Day').lean()
+            const lessonDoc = (courseDoc?.Detail || []).find(d => String(d._id) === String(lessonId))
+            resolvedOriginalDate = lessonDoc?.Day || new Date()
+        }
 
         // Check conflict if scheduling room/teacher/date/time
         if (rest.makeupDate && rest.makeupTime && (rest.makeupRoom || rest.makeupTeacher)) {
@@ -150,7 +194,7 @@ export async function POST(req) {
             makeupTeacher: rest.makeupTeacher,
             makeupRoom: rest.makeupRoom,
             roomAlert: rest.roomAlert || false,
-            originalDate: rest.originalDate,
+            originalDate: resolvedOriginalDate,
             absenceReason: rest.absenceReason || '',
             makeupDate: rest.makeupDate,
             makeupTime: rest.makeupTime,

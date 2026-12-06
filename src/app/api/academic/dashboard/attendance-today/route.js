@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import connectDB from '@/config/connectDB'
 import PostCourse from '@/models/course'
 import MakeupSession from '@/models/makeupSession'
-import mongoose from 'mongoose'
+import authenticate from '@/utils/authenticate'
 
 function getTodayRange() {
     const now = new Date()
@@ -11,8 +11,22 @@ function getTodayRange() {
     return { start, end, now }
 }
 
-export async function GET() {
+export async function GET(req) {
     try {
+        let user
+        try {
+            ;({ user } = await authenticate(req))
+        } catch {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+        }
+
+        const roles = (Array.isArray(user?.role) ? user.role : [user?.role])
+            .map(r => String(r || '').toLowerCase().trim())
+        const allowedRoles = ['admin', 'academic', 'hocvu', 'teacher']
+        if (!roles.some(r => allowedRoles.includes(r))) {
+            return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+        }
+
         await connectDB()
         const { start, end } = getTodayRange()
 

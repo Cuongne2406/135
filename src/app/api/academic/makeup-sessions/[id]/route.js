@@ -7,10 +7,30 @@ import { checkScheduleConflict } from '@/utils/scheduleConflict'
 import { isValidStatus, isValidTransition, isTerminalStatus } from '@/lib/makeupFsm'
 import mongoose from 'mongoose'
 
+const ALLOWED_MAKEUP_ROLES = ['admin', 'academic', 'hocvu', 'teacher']
+
+async function authorizeMakeupRequest(req) {
+    let auth
+    try {
+        auth = await authenticate(req)
+    } catch {
+        return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) }
+    }
+    if (!auth?.user) {
+        return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) }
+    }
+    const roles = (Array.isArray(auth.user.role) ? auth.user.role : [auth.user.role])
+        .map(r => String(r || '').toLowerCase().trim())
+    if (!roles.some(r => ALLOWED_MAKEUP_ROLES.includes(r))) {
+        return { error: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) }
+    }
+    return { auth }
+}
+
 export async function PATCH(req, { params }) {
     try {
-        const auth = await authenticate(req)
-        if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+        const { auth, error } = await authorizeMakeupRequest(req)
+        if (error) return error
 
         const { id } = await params
         if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -113,8 +133,8 @@ export async function PATCH(req, { params }) {
 
 export async function DELETE(req, { params }) {
     try {
-        const auth = await authenticate(req)
-        if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+        const { auth, error } = await authorizeMakeupRequest(req)
+        if (error) return error
 
         const { id } = await params
         if (!mongoose.Types.ObjectId.isValid(id)) {

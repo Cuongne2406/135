@@ -18,14 +18,22 @@ const missingLabels = {
 export default function SlaPage() {
     const [data, setData] = useState(null)
     const [loading, setLoading] = useState(true)
+    const [error, setError] = useState('')
 
     const fetchData = useCallback(async () => {
+        setError('')
         try {
             const res = await fetch('/api/academic/dashboard/sla-alerts')
-            const json = await res.json()
+            const json = await res.json().catch(() => ({}))
+            if (!res.ok) {
+                setError(json.error || `Không thể tải cảnh báo SLA (HTTP ${res.status})`)
+                setData(null)
+                return
+            }
             setData(json)
         } catch (err) {
             console.error(err)
+            setError('Không thể kết nối máy chủ để tải cảnh báo SLA.')
         } finally {
             setLoading(false)
         }
@@ -60,7 +68,17 @@ export default function SlaPage() {
                 </div>
             </div>
 
-            {items.length === 0 ? (
+            {error ? (
+                <div className="p-4 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-center justify-between gap-3">
+                    <span>{error}</span>
+                    <button
+                        onClick={() => { setLoading(true); fetchData() }}
+                        className="text-xs px-3 py-1.5 rounded-md font-medium bg-white text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors cursor-pointer shrink-0"
+                    >
+                        Thử lại
+                    </button>
+                </div>
+            ) : items.length === 0 ? (
                 <EmptyState
                     title="Không có cảnh báo SLA nào hôm nay"
                     description="Tất cả các buổi học hôm nay đều đã hoàn thành đúng hạn điểm danh và cập nhật nhật ký đầy đủ."
@@ -88,7 +106,7 @@ export default function SlaPage() {
                             </div>
 
                             <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-                                <span className={`text-xs font-semibold ${item.late_minutes > 120 ? 'text-rose-700' : 'text-amber-700'}`}>
+                                <span className={`text-xs font-semibold ${item.level === 'VIOLATION' ? 'text-rose-700' : 'text-amber-700'}`}>
                                     Trễ: {item.late_minutes} phút
                                 </span>
                                 {item.missing_items.length > 0 && (

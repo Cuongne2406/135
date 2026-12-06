@@ -105,7 +105,7 @@ export default function SlaTab() {
                             <p className="text-xs text-[var(--text-secondary)]">
                                 Kết thúc: {new Date(item.ended_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
                             </p>
-                            <p className={`text-xs font-medium ${item.late_minutes > 120 ? 'text-[#c62828]' : 'text-[#e65100]'}`}>
+                            <p className={`text-xs font-medium ${item.level === 'VIOLATION' ? 'text-[#c62828]' : 'text-[#e65100]'}`}>
                                 Trễ: {item.late_minutes} phút
                             </p>
                             {item.missing_items.length > 0 && (

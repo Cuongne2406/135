@@ -1,6 +1,7 @@
 import connectDB from '@/config/connectDB';
 import mongoose from 'mongoose';
 import PostCourse from '@/models/course';
+import '@/models/area';
 import Student from '@/models/student';
 import User from '@/models/users';
 import ZaloMessageLog from '@/models/zaloMessageLog';
@@ -346,7 +347,7 @@ export async function sendSmartScheduleReminders(targetDateInput = null) {
     // Tìm tất cả các khóa học có buổi học trong ngày targetDate
     const courses = await PostCourse.find({
         'Detail.Day': { $gte: startOfDay, $lte: endOfDay }
-    }).populate('Detail.Topic', 'Name Slide').lean();
+    }).populate('Detail.Topic', 'Name Slide').populate('Area', 'rooms name').lean();
 
     let processedCount = 0;
     let remindersSent = 0;
@@ -356,6 +357,10 @@ export async function sendSmartScheduleReminders(targetDateInput = null) {
     const baseUrl = process.env.NEXTAUTH_URL || 'http://localhost:3000';
 
     for (const course of courses) {
+        const roomMap = new Map(
+            (course.Area?.rooms || []).map(r => [String(r._id), r.name])
+        );
+
         const matchingLessons = (course.Detail || []).filter(d => {
             const dDate = new Date(d.Day);
             return dDate >= startOfDay && dDate <= endOfDay;
@@ -366,7 +371,11 @@ export async function sendSmartScheduleReminders(targetDateInput = null) {
             const topicName = lesson.TopicName || lesson.Topic?.Name || 'Chủ đề Robotics';
             const lessonDateFormatted = dayjs(lesson.Day).format('DD/MM/YYYY');
             const lessonTime = lesson.Time || '08:30 - 10:00';
-            const roomName = lesson.Room || 'Phòng Lab sáng tạo';
+            const rawRoom = lesson.Room;
+            const resolvedRoom = rawRoom
+                ? (roomMap.get(String(rawRoom)) || (mongoose.Types.ObjectId.isValid(rawRoom) ? null : String(rawRoom)))
+                : null;
+            const roomName = resolvedRoom || 'Phòng Lab sáng tạo';
 
             for (const stu of (course.Student || [])) {
                 const learn = (stu.Learn || []).find(l => String(l.Lesson) === String(lesson._id));
@@ -396,7 +405,7 @@ export async function sendSmartScheduleReminders(targetDateInput = null) {
                 }
 
                 // Lấy thông tin học sinh & SĐT
-                const studentDoc = await Student.findOne({ ID: stu.ID }).select('Name Phone').lean();
+                const studentDoc = await Student.findOne({ ID: stu.ID }).select('ID Name Phone').lean();
                 if (!studentDoc || !studentDoc.Phone) {
                     continue;
                 }
@@ -407,7 +416,7 @@ export async function sendSmartScheduleReminders(targetDateInput = null) {
 
                 await dispatchZaloMessage({
                     recipientPhone: studentDoc.Phone,
-                    studentId: studentDoc.ID,
+                    studentId: studentDoc.ID || stu.ID,
                     studentName: studentDoc.Name,
                     courseId: course._id,
                     lessonId: lesson._id,

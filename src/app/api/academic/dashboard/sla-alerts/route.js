@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server'
 import connectDB from '@/config/connectDB'
 import PostCourse from '@/models/course'
-import mongoose from 'mongoose'
+import NotificationSetting from '@/models/notificationSetting'
+import authenticate from '@/utils/authenticate'
+import { getLessonEndTime } from '@/function/notificationEngine'
 
 function getTodayRange() {
     const now = new Date()
@@ -10,14 +12,36 @@ function getTodayRange() {
     return { start, end, now }
 }
 
-export async function GET() {
+export async function GET(req) {
     try {
+        let user
+        try {
+            ;({ user } = await authenticate(req))
+        } catch {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+        }
+
+        const roles = (Array.isArray(user?.role) ? user.role : [user?.role])
+            .map(r => String(r || '').toLowerCase().trim())
+        const allowedRoles = ['admin', 'academic', 'hocvu', 'teacher']
+        if (!roles.some(r => allowedRoles.includes(r))) {
+            return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+        }
+
         await connectDB()
         const { start, end, now } = getTodayRange()
 
+        const settingDocs = await NotificationSetting.find({
+            key: { $in: ['sla_reminder_minutes', 'sla_incident_minutes'] }
+        }).lean()
+        const settingMap = {}
+        settingDocs.forEach(s => { settingMap[s.key] = Number(s.value) })
+        const reminderMinutes = Number.isFinite(settingMap.sla_reminder_minutes) ? settingMap.sla_reminder_minutes : 30
+        const incidentMinutes = Number.isFinite(settingMap.sla_incident_minutes) ? settingMap.sla_incident_minutes : 120
+
         const agg = PostCourse.aggregate([
             { $match: { 'Detail.Day': { $gte: start, $lt: end } } },
-            { $unwind: '$Detail' },
+            { $unwind: { path: '$Detail', includeArrayIndex: 'detailIndex' } },
             { $match: { 'Detail.Day': { $gte: start, $lt: end } } },
             {
                 $lookup: {
@@ -64,13 +88,6 @@ export async function GET() {
             { $set: { ar: { $arrayElemAt: ['$ar', 0] } } },
             {
                 $addFields: {
-                    lessonEnd: {
-                        $dateAdd: {
-                            startDate: '$Detail.Day',
-                            unit: 'minute',
-                            amount: 90
-                        }
-                    },
                     hasCheckin: {
                         $gt: [
                             {
@@ -104,10 +121,9 @@ export async function GET() {
                         ]
                     },
                     hasJournal: {
-                        $cond: [
-                            { $ifNull: ['$Detail.Note', false] },
-                            { $ne: ['$Detail.Note', ''] },
-                            false
+                        $ne: [
+                            { $trim: { input: { $ifNull: ['$Detail.Note', ''] } } },
+                            ''
                         ]
                     },
                     hasResource: {
@@ -119,20 +135,16 @@ export async function GET() {
                 }
             },
             {
-                $match: {
-                    $expr: { $lt: ['$lessonEnd', now] }
-                }
-            },
-            {
                 $project: {
                     _id: 1,
                     courseId: '$ID',
                     courseName: '$Name',
                     lessonId: '$Detail._id',
-                    lessonNumber: { $literal: 0 },
+                    lessonNumber: { $add: ['$detailIndex', 1] },
+                    lessonDay: '$Detail.Day',
+                    lessonTime: '$Detail.Time',
                     topicName: '$topic.Name',
                     teacherName: '$teacher.name',
-                    endedAt: '$lessonEnd',
                     hasCheckin: 1,
                     hasJournal: 1,
                     hasResource: 1,
@@ -144,15 +156,17 @@ export async function GET() {
         const results = await agg
         const items = results
             .map(r => {
+                const endedAt = getLessonEndTime(r.lessonDay, r.lessonTime)
+                if (!endedAt || endedAt >= now) return null
+
                 const missing = []
                 if (!r.hasCheckin) missing.push('attendance')
                 if (!r.hasJournal) missing.push('journal')
                 if (!r.hasResource) missing.push('resource')
 
-                const endedAt = new Date(r.endedAt)
                 const lateMs = now - endedAt
                 const lateMinutes = Math.round(lateMs / 60000)
-                const level = lateMinutes > 120 ? 'VIOLATION' : 'WARNING'
+                const level = lateMinutes >= incidentMinutes ? 'VIOLATION' : 'WARNING'
 
                 return {
                     class_name: r.courseName || r.courseId,
@@ -165,7 +179,7 @@ export async function GET() {
                     level
                 }
             })
-            .filter(item => item.missing_items.length > 0 && item.late_minutes >= 30)
+            .filter(item => item && item.missing_items.length > 0 && item.late_minutes >= reminderMinutes)
             .sort((a, b) => b.late_minutes - a.late_minutes)
 
         return NextResponse.json({ items })

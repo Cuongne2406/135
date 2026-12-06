@@ -97,6 +97,9 @@ export async function getNotificationSettings() {
         auto_test_score_notify: true,
         sla_reminder_minutes: 30,
         sla_warning_minutes: 60,
+        sla_resource_warning_minutes: 90,
+        sla_incident_minutes: 120,
+        student_absent_threshold: 3,
     };
 
     settings.forEach(s => {

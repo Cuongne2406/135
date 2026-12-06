@@ -7,10 +7,36 @@ import PostUser from '@/models/users'
 import mongoose from 'mongoose'
 import authenticate from '@/utils/authenticate'
 
-function todayAt(h, m) {
-    const d = new Date()
-    d.setHours(h, m, 0, 0)
-    return d
+function formatHHMM(date) {
+    const h = String(date.getHours()).padStart(2, '0')
+    const m = String(date.getMinutes()).padStart(2, '0')
+    return `${h}:${m}`
+}
+
+function relativeLessonSlot(minutesAgoEnded) {
+    const now = new Date()
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0)
+    const endDate = new Date(Math.max(todayStart.getTime() + 60 * 1000, now.getTime() - minutesAgoEnded * 60 * 1000))
+    const startDate = new Date(Math.max(todayStart.getTime(), endDate.getTime() - 90 * 60 * 1000))
+    return {
+        day: startDate,
+        time: `${formatHHMM(startDate)} - ${formatHHMM(endDate)}`
+    }
+}
+
+async function authorizeAdmin(request) {
+    let user
+    try {
+        ;({ user } = await authenticate(request))
+    } catch {
+        return { error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) }
+    }
+    const roles = (Array.isArray(user?.role) ? user.role : [user?.role])
+        .map(r => String(r || '').toLowerCase().trim())
+    if (!user || !roles.includes('admin')) {
+        return { error: NextResponse.json({ error: 'Chỉ Admin mới có quyền thực thi Test SLA.' }, { status: 403 }) }
+    }
+    return { user }
 }
 
 export async function GET(request) {
@@ -18,10 +44,8 @@ export async function GET(request) {
         return NextResponse.json({ error: 'Chức năng Test SLA bị vô hiệu hóa trên môi trường Production' }, { status: 403 });
     }
     try {
-        const { user } = await authenticate(request);
-        if (!user || !user.role?.includes('Admin')) {
-            return NextResponse.json({ error: 'Chỉ Admin mới có quyền thực thi Test SLA.' }, { status: 403 });
-        }
+        const { error } = await authorizeAdmin(request)
+        if (error) return error
         await connectDB()
 
         await PostCourse.deleteMany({ ID: /^SLA-TEST-/ })
@@ -71,7 +95,8 @@ export async function GET(request) {
         const courseIds = []
         const detailIds = []
 
-        // Lesson 1: Warning — missing attendance only, 60 min late
+        // Lesson 1: Warning — missing attendance only, ended ~45 min ago
+        const slot1 = relativeLessonSlot(45)
         const d1Id = new mongoose.Types.ObjectId()
         detailIds.push(d1Id)
         await PostCourse.create({
@@ -83,9 +108,9 @@ export async function GET(request) {
             Detail: [{
                 _id: d1Id,
                 Topic: topicId1,
-                Day: todayAt(6, 0),   // started at 06:00, ended at 07:30
+                Day: slot1.day,
                 Room: roomId,
-                Time: '06:00',
+                Time: slot1.time,
                 Teacher: teacherId,
                 Note: 'Có nhật ký',
                 DetailImage: [{ id: 'sla-img-1', type: 'image', create: new Date() }],
@@ -96,7 +121,8 @@ export async function GET(request) {
         })
         courseIds.push('SLA-TEST-001')
 
-        // Lesson 2: Violation — missing journal + resource, 150 min late
+        // Lesson 2: Violation — missing journal + resource, ended ~150 min ago
+        const slot2 = relativeLessonSlot(150)
         const d2Id = new mongoose.Types.ObjectId()
         detailIds.push(d2Id)
         await PostCourse.create({
@@ -108,9 +134,9 @@ export async function GET(request) {
             Detail: [{
                 _id: d2Id,
                 Topic: topicId2,
-                Day: todayAt(5, 0),   // started at 05:00, ended at 06:30
+                Day: slot2.day,
                 Room: roomId,
-                Time: '05:00',
+                Time: slot2.time,
                 Teacher: teacherId,
                 Note: '',    // empty → no journal
                 // no DetailImage → no resource
@@ -124,7 +150,8 @@ export async function GET(request) {
         })
         courseIds.push('SLA-TEST-002')
 
-        // Lesson 3: Violation — missing all three, 180 min late
+        // Lesson 3: Violation — missing all three, ended ~180 min ago
+        const slot3 = relativeLessonSlot(180)
         const d3Id = new mongoose.Types.ObjectId()
         detailIds.push(d3Id)
         await PostCourse.create({
@@ -136,9 +163,9 @@ export async function GET(request) {
             Detail: [{
                 _id: d3Id,
                 Topic: topicId3,
-                Day: todayAt(4, 0),   // started at 04:00, ended at 05:30
+                Day: slot3.day,
                 Room: roomId,
-                Time: '04:00',
+                Time: slot3.time,
                 Teacher: teacherId,
                 // no Note → no journal
                 // no DetailImage → no resource
@@ -163,11 +190,13 @@ export async function GET(request) {
     }
 }
 
-export async function DELETE() {
+export async function DELETE(request) {
     if (process.env.NODE_ENV === 'production') {
         return NextResponse.json({ error: 'Endpoint test SLA bị vô hiệu hóa trên môi trường Production' }, { status: 403 });
     }
     try {
+        const { error } = await authorizeAdmin(request)
+        if (error) return error
         await connectDB()
         const r1 = await PostCourse.deleteMany({ ID: /^SLA-TEST-/ })
         const r2 = await PostBook.deleteMany({ ID: 'SLA-TEST-BOOK' })

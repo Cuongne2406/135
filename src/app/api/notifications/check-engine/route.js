@@ -6,12 +6,17 @@ import { checkLessonAfterEnd } from '@/function/notificationEngine'
 
 export async function POST(request) {
   try {
-    const { user } = await authenticate(request)
+    let user
+    try {
+      ;({ user } = await authenticate(request))
+    } catch {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+    }
     if (!user.role.some(r => r.toLowerCase() === 'admin' || r.toLowerCase() === 'hocvu' || r === 'Academic')) {
       return NextResponse.json({ success: false, error: 'Không có quyền' }, { status: 403 })
     }
 
-    const { course_id, lesson_id } = await request.json()
+    const { course_id, lesson_id } = await request.json().catch(() => ({}))
 
     if (course_id && lesson_id) {
       await checkLessonAfterEnd(course_id, lesson_id)

@@ -10,6 +10,11 @@ import dayjs from 'dayjs'
 let settingsCache = null;
 let lastSettingsCacheTime = 0;
 
+export function invalidateNotificationSettingsCache() {
+  settingsCache = null;
+  lastSettingsCacheTime = 0;
+}
+
 async function getAllSettings() {
   const now = Date.now();
   if (settingsCache && (now - lastSettingsCacheTime < 60000)) {
@@ -42,15 +47,15 @@ export function getLessonEndTime(day, timeStr) {
   let endMinutes = null;
 
   if (typeof timeStr === 'string') {
-    const match = timeStr.match(/(?:\d{1,2}:\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+    const match = timeStr.match(/(?:\d{1,2}[:hH]\d{2}|\d{1,2}[hH])\s*-\s*(\d{1,2})(?:[:hH](\d{2})|[hH])/);
     if (match) {
       endHours = parseInt(match[1], 10);
-      endMinutes = parseInt(match[2], 10);
+      endMinutes = match[2] ? parseInt(match[2], 10) : 0;
     } else {
-      const singleMatch = timeStr.match(/(\d{1,2}):(\d{2})/);
+      const singleMatch = timeStr.match(/(\d{1,2})(?:[:hH](\d{2})|[hH])/);
       if (singleMatch) {
         const startHours = parseInt(singleMatch[1], 10);
-        const startMinutes = parseInt(singleMatch[2], 10);
+        const startMinutes = singleMatch[2] ? parseInt(singleMatch[2], 10) : 0;
         return dayjs(d).hour(startHours).minute(startMinutes).second(0).add(90, 'minute').toDate();
       }
     }
@@ -81,22 +86,21 @@ export async function checkLessonAfterEnd(courseId, lessonId) {
   const teacher = lesson.Teacher ? await User.findById(lesson.Teacher).lean() : null
   const teacherName = teacher?.name || 'N/A'
 
-  const reminderMin = await getSetting('sla_reminder_minutes') || 30
-  const warningMin = await getSetting('sla_warning_minutes') || 60
-  const resourceMin = await getSetting('sla_resource_warning_minutes') || 90
-  const slaMin = await getSetting('sla_incident_minutes') || 120
+  const reminderMin = (await getSetting('sla_reminder_minutes')) ?? 30
+  const warningMin = (await getSetting('sla_warning_minutes')) ?? 60
+  const resourceMin = (await getSetting('sla_resource_warning_minutes')) ?? 90
+  const slaMin = (await getSetting('sla_incident_minutes')) ?? 120
 
   // 1. Kiểm tra mức độ hoàn thành báo cáo:
-  // - Điểm danh: có thông tin Type hoặc có học sinh đã được chấm điểm danh (Checkin !== 0)
-  const hasAttendance = Boolean(lesson.Type) || (course.Student || []).some(s => {
+  // - Điểm danh: có ít nhất 1 học sinh đã được chấm điểm danh (Checkin !== 0)
+  const hasAttendance = (course.Student || []).some(s => {
     const l = (s.Learn || []).find(item => String(item.Lesson) === String(lesson._id));
     return l && l.Checkin !== 0;
   });
   // - Nhật ký buổi học & nhận xét
   const hasLessonNote = Boolean(lesson.Note && lesson.Note.trim());
-  // - Minh chứng tài nguyên (ảnh hoạt động, ảnh chi tiết, hoặc video)
+  // - Minh chứng tài nguyên (ảnh chi tiết hoặc video thực tế; bỏ qua lesson.Image vì là Drive folder ID)
   const hasResources = Boolean(
-    (lesson.Image && lesson.Image.length > 0) ||
     (lesson.DetailImage && lesson.DetailImage.length > 0) ||
     (lesson.Videos && lesson.Videos.length > 0)
   );
