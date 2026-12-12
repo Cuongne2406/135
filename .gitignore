@@ -62,6 +62,8 @@ scratch/
 public/avatars/*
 !public/avatars/.gitkeep
 
-# Internal AI assistant rules
+# Internal AI assistant rules & local skills
 GEMINI.md
+.agents/
+skills-lock.json
 

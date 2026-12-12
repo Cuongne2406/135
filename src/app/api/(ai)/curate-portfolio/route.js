@@ -187,6 +187,7 @@ export async function POST(req) {
                             id: file.id,
                             source: `Buổi ${idx + 1} (Drive)`,
                             name: file.name,
+                            md5Checksum: file.md5Checksum || '',
                             lessonIdx: idx,
                             taggedStudentIds: []
                         }));
@@ -197,16 +198,32 @@ export async function POST(req) {
             });
 
             const folderResults = await Promise.allSettled(folderPromises);
+            const seenMd5 = new Set();
+            const duplicateMd5FileIds = new Set();
             folderResults.forEach(res => {
                 if (res.status === 'fulfilled' && Array.isArray(res.value)) {
                     res.value.forEach(file => {
-                        if (file.id && !seenIds.has(file.id) && !rejectedIds.has(file.id)) {
+                        if (!file.id || rejectedIds.has(file.id)) return;
+                        // Chống trùng file ảnh giống hệt nhau bị upload lại nhiều lần qua MD5 checksum của Drive
+                        if (file.md5Checksum) {
+                            if (seenMd5.has(file.md5Checksum)) {
+                                if (!seenIds.has(file.id)) {
+                                    duplicateMd5FileIds.add(file.id);
+                                }
+                                return;
+                            }
+                            seenMd5.add(file.md5Checksum);
+                        }
+                        if (!seenIds.has(file.id)) {
                             seenIds.add(file.id);
                             allCourseImages.push(file);
                         }
                     });
                 }
             });
+            if (duplicateMd5FileIds.size > 0) {
+                console.log(`[AI-Curate] Đã lọc bỏ ${duplicateMd5FileIds.size} ảnh trùng nội dung (MD5).`);
+            }
         }
 
         // 4. Thu thập ảnh riêng của từng học sinh (từ Learn[].Image)
@@ -282,7 +299,13 @@ export async function POST(req) {
                     }).join('\n\n');
 
                     const imageListPrompt = imagePayloads
-                        .map((p, idx) => `Ảnh ${idx + 1} (fileId: "${p.id}")`)
+                        .map((p, idx) => {
+                            const meta = sampleImages.find(s => s.id === p.id);
+                            const tags = Array.isArray(meta?.taggedStudentIds) && meta.taggedStudentIds.length > 0
+                                ? `, học viên trong ảnh: ${meta.taggedStudentIds.join(', ')}`
+                                : '';
+                            return `Ảnh ${idx + 1} (fileId: "${p.id}"${tags})`;
+                        })
                         .join('\n');
 
                     const prompt = `
@@ -354,43 +377,92 @@ Trả về duy nhất định dạng JSON thuần (không kèm markdown code blo
             }
         }
 
-        // 6. Xây dựng danh sách đề xuất hoàn chỉnh (AI Recommendation + Fallback an toàn)
+        // 6. Xây dựng danh sách đề xuất hoàn chỉnh (AI Recommendation + Chống trùng 3 lớp + Fallback an toàn)
         const totalLessons = course.Detail?.length || 1;
         const allImageIds = allCourseImages.map(img => img.id);
+
+        // Chống trùng xuyên khóa học (Cross-Course Dedup): thu thập các fileId đã từng xuất bản/đề xuất ở khóa cũ của từng học viên
+        const previouslyUsedByStudent = new Map();
+        const addUsedForStudent = (sid, imgId) => {
+            if (!sid || !imgId || typeof imgId !== 'string') return;
+            const key = String(sid);
+            if (!previouslyUsedByStudent.has(key)) previouslyUsedByStudent.set(key, new Set());
+            previouslyUsedByStudent.get(key).add(imgId.trim());
+        };
+        try {
+            const otherCourses = await PostCourse.find({
+                _id: { $ne: course._id },
+                'aiPortfolioDraft.0': { $exists: true }
+            }).select('aiPortfolioDraft').lean();
+            otherCourses.forEach(oc => {
+                (oc.aiPortfolioDraft || []).forEach(d => {
+                    const sid = d?.ID || d?.studentId;
+                    addUsedForStudent(sid, d?.coverImg);
+                    addUsedForStudent(sid, d?.projectImg1);
+                    addUsedForStudent(sid, d?.projectImg2);
+                });
+            });
+        } catch (dedupErr) {
+            console.warn('[AI-Curate] Không thể đọc lịch sử ảnh khóa cũ để chống trùng:', dedupErr.message);
+        }
+
+        const pickDistinctImage = (preferredId, usedInProfile, allowedSet, freshPool, fallbackPool, prevUsedSet) => {
+            const isValid = (id) => Boolean(id && allowedSet.has(id));
+            const hasUnusedFresh = freshPool.some(id => !usedInProfile.has(id));
+
+            if (isValid(preferredId) && !usedInProfile.has(preferredId)) {
+                // Nếu ảnh Gemini đề xuất từng dùng ở khóa cũ mà vẫn còn ảnh mới chưa dùng thì ưu tiên ảnh mới
+                if (!prevUsedSet.has(preferredId) || !hasUnusedFresh) {
+                    usedInProfile.add(preferredId);
+                    return preferredId;
+                }
+            }
+            const fromFresh = freshPool.find(id => !usedInProfile.has(id));
+            if (fromFresh) {
+                usedInProfile.add(fromFresh);
+                return fromFresh;
+            }
+            const fromFallback = fallbackPool.find(id => !usedInProfile.has(id));
+            if (fromFallback) {
+                usedInProfile.add(fromFallback);
+                return fromFallback;
+            }
+            // Không lặp ảnh trùng hoặc lấy ảnh của học viên khác khi đã hết ảnh riêng của bé
+            return '';
+        };
 
         const finalDraft = studentDocs.map((stu, sIdx) => {
             const stuDataInCourse = (course.Student || []).find(s => s.ID === stu.ID);
             const personalImgs = studentPersonalMap.get(stu.ID) || [];
             const aiRec = aiRecommendations.get(stu.ID);
+            const prevUsedSet = previouslyUsedByStudent.get(String(stu.ID)) || new Set();
 
-            // Xây dựng kho ảnh ưu tiên cho học sinh này (ưu tiên ảnh cá nhân + ảnh đã gắn thẻ học sinh trước ảnh untagged fallback)
+            // Cách ly ảnh nghiêm ngặt theo từng học sinh: CHỈ lấy ảnh cá nhân (Learn.Image) hoặc ảnh đã gắn thẻ đúng stu.ID
+            // Tuyệt đối KHÔNG lấy ảnh đã gắn thẻ cho học sinh khác!
             const taggedImgs = allCourseImages
                 .filter(img => Array.isArray(img.taggedStudentIds) && img.taggedStudentIds.includes(stu.ID))
                 .map(img => img.id);
             const prioritizedImgs = Array.from(new Set([...personalImgs, ...taggedImgs]));
-            const untaggedFallbackImgs = allCourseImages
-                .filter(img => !prioritizedImgs.includes(img.id) && (!Array.isArray(img.taggedStudentIds) || img.taggedStudentIds.length === 0))
-                .map(img => img.id);
-            const remainingImgs = allImageIds.filter(id => !prioritizedImgs.includes(id) && !untaggedFallbackImgs.includes(id));
 
-            const candidatePool = [
-                ...prioritizedImgs,
-                ...untaggedFallbackImgs,
-                ...remainingImgs
-            ];
+            // Chỉ fallback sang ảnh chung chưa gắn thẻ ai NẾU học sinh chưa có bất kỳ ảnh riêng nào
+            const untaggedFallbackImgs = prioritizedImgs.length === 0
+                ? allCourseImages
+                    .filter(img => !Array.isArray(img.taggedStudentIds) || img.taggedStudentIds.length === 0)
+                    .map(img => img.id)
+                : [];
 
-            // Phân bổ 3 ảnh: Ưu tiên AI chọn -> nếu không có thì lấy theo vị trí trong candidatePool
-            const coverImg = aiRec?.coverImg && allImageIds.includes(aiRec.coverImg)
-                ? aiRec.coverImg
-                : (candidatePool[0] || '');
+            const candidatePool = [...prioritizedImgs, ...untaggedFallbackImgs];
+            const allowedSet = new Set(candidatePool);
 
-            const projectImg1 = aiRec?.projectImg1 && allImageIds.includes(aiRec.projectImg1)
-                ? aiRec.projectImg1
-                : (candidatePool[1] || candidatePool[0] || '');
+            // Tách ảnh mới (chưa từng dùng ở khóa cũ) lên trước, ảnh cũ chỉ làm dự phòng cuối
+            const freshPool = candidatePool.filter(id => !prevUsedSet.has(id));
+            const reusedFallbackPool = candidatePool.filter(id => prevUsedSet.has(id));
 
-            const projectImg2 = aiRec?.projectImg2 && allImageIds.includes(aiRec.projectImg2)
-                ? aiRec.projectImg2
-                : (candidatePool[2] || candidatePool[1] || candidatePool[0] || '');
+            // Phân bổ 3 ảnh đảm bảo KHÔNG trùng nhau & KHÔNG lẫn ảnh học viên khác
+            const usedInProfile = new Set();
+            const coverImg = pickDistinctImage(aiRec?.coverImg, usedInProfile, allowedSet, freshPool, reusedFallbackPool, prevUsedSet);
+            const projectImg1 = pickDistinctImage(aiRec?.projectImg1, usedInProfile, allowedSet, freshPool, reusedFallbackPool, prevUsedSet);
+            const projectImg2 = pickDistinctImage(aiRec?.projectImg2, usedInProfile, allowedSet, freshPool, reusedFallbackPool, prevUsedSet);
 
             // Fallback an toàn cho nhận xét và kỹ năng
             const fallbackComment = synthesizeComment(stu, stuDataInCourse);

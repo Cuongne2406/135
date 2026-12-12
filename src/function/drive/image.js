@@ -92,7 +92,7 @@ export async function getFilesInDriveFolder(folderId) {
         const drive = await getDriveClient();
         const response = await drive.files.list({
             q: `'${folderId}' in parents and trashed = false and (mimeType contains 'image/' or mimeType contains 'video/')`,
-            fields: 'files(id, name, mimeType, thumbnailLink, createdTime)',
+            fields: 'files(id, name, mimeType, thumbnailLink, createdTime, md5Checksum)',
             pageSize: 100,
             supportsAllDrives: true,
             includeItemsFromAllDrives: true,

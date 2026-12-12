@@ -2,6 +2,7 @@ import connectDB from '@/config/connectDB';
 import PostCourse from '@/models/course';
 import { getDriveClient } from '@/function/drive/index';
 import { processMediaQueue } from '@/function/ai/mediaScanner';
+import { clearCacheByTag } from '@/lib/cache';
 
 /**
  * Đồng bộ ảnh và video từ Google Drive Folder của một buổi học vào MongoDB
@@ -50,6 +51,15 @@ export async function syncSessionDriveMedia({ courseId, lessonId, force = false,
         if (!Array.isArray(lesson.DetailImage)) lesson.DetailImage = [];
         if (!Array.isArray(lesson.Videos)) lesson.Videos = [];
 
+        // Đồng bộ 2 chiều: gỡ khỏi DB các file Drive đã bị xóa khỏi thư mục Google Drive
+        const driveFileIdSet = new Set(driveFiles.map(f => f.id));
+        const isDriveId = (id) => typeof id === 'string' && id.length > 10 && !id.startsWith('/') && !id.startsWith('http');
+        lesson.DetailImage = lesson.DetailImage.filter(img => !isDriveId(img?.id) || driveFileIdSet.has(img.id));
+        lesson.Videos = lesson.Videos.filter(v => {
+            const vid = v?.driveFileId || v?.id;
+            return !isDriveId(vid) || driveFileIdSet.has(vid);
+        });
+
         const existingImageIds = new Set(lesson.DetailImage.map(img => img.id));
         const existingVideoIds = new Set(lesson.Videos.map(v => v.driveFileId || v.id));
 
@@ -93,6 +103,10 @@ export async function syncSessionDriveMedia({ courseId, lessonId, force = false,
 
         // Lưu vào DB ngay lập tức để giao diện hiển thị tức thì (< 1.5s)
         await course.save();
+        try {
+            clearCacheByTag(`course:${course._id}`);
+            clearCacheByTag('courses');
+        } catch {}
 
         // 3. Pha 2: Chạy hàng đợi AI nhận diện khuôn mặt (Queue Concurrency = 2)
         const hasUnscannedFiles = lesson.DetailImage.some(img => !img.aiScanned) || lesson.Videos.some(v => !v.aiScanned);

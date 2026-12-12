@@ -76,7 +76,7 @@ export default async function RootLayout({ children }) {
             </div>
           </div>
         ) : (
-          <main className="w-full h-full overflow-y-auto">
+          <main className="w-full h-full overflow-y-auto print:h-auto print:overflow-visible">
             {children}
           </main>
         )}

@@ -9,7 +9,14 @@ import { Re_lesson } from '@/data/course';
 import { reloadCourse } from '@/data/actions/reload';
 
 
-const getDriveImageUrl = (id, size = 200) => `https://lh3.googleusercontent.com/d/${id}=w${size}`;
+const getDriveImageUrl = (item, size = 200) => {
+    const id = typeof item === 'string' ? item : item?.id;
+    if (!id) return '';
+    if (typeof item === 'object' && item?.type === 'video') {
+        return `https://drive.google.com/thumbnail?id=${id}&sz=w${size}`;
+    }
+    return `https://lh3.googleusercontent.com/d/${id}=w${size}`;
+};
 
 const areSetsEqual = (setA, setB) => {
     if (setA.size !== setB.size) return false;
@@ -156,7 +163,7 @@ export default function StudentImageSelectionManager({ studentInfo, courseInfo, 
                     <div className="grid grid-cols-5 gap-2.5 overflow-y-auto bg-[#f9f9f9] rounded-lg p-2.5 flex-1">{
                         selectedImageObjects.map(image => (
                             <button key={image.id} className="relative aspect-square rounded-lg overflow-hidden cursor-pointer border-none p-0 bg-[#e0e0e0] transition-transform duration-200">
-                                <img src={getDriveImageUrl(image.id)} alt={`Ảnh của ${studentInfo.ID}`} className="w-full h-full object-cover block transition-opacity duration-300" />
+                                <img src={getDriveImageUrl(image)} alt={`Ảnh của ${studentInfo.ID}`} className="w-full h-full object-cover block transition-opacity duration-300" />
                             </button>
                         ))
                     }
@@ -186,7 +193,7 @@ export default function StudentImageSelectionManager({ studentInfo, courseInfo, 
                             className={`relative aspect-square rounded-lg overflow-hidden cursor-pointer border-none p-0 bg-[#e0e0e0] transition-transform duration-200 ${tempSelection.has(image.id) ? '' : ''}`}
                             onClick={() => handleToggleInSecondary(image.id)}
                         >
-                            <img src={getDriveImageUrl(image.id)} alt={`Ảnh lớp ${image.id}`} loading="lazy" className={`w-full h-full object-cover block transition-opacity duration-300 ${tempSelection.has(image.id) ? 'opacity-50' : ''}`} />
+                            <img src={getDriveImageUrl(image, 300)} alt={`Ảnh lớp ${image.id}`} loading="lazy" className={`w-full h-full object-cover block transition-opacity duration-300 ${tempSelection.has(image.id) ? 'opacity-50' : ''}`} />
                             {tempSelection.has(image.id) && <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[rgba(25,135,84,0.8)] text-white text-2xl flex justify-center items-center">✓</div>}
                         </button>
                     ))}

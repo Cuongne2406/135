@@ -60,6 +60,19 @@ function normalizeImageUrl(val) {
     return driveImage(trimmed) || trimmed;
 }
 
+function getFallbackDriveUrl(currentSrc) {
+    if (!currentSrc || typeof currentSrc !== 'string') return '';
+    const lh3Match = currentSrc.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/);
+    if (lh3Match) {
+        return `https://drive.google.com/thumbnail?id=${lh3Match[1]}&sz=w1000`;
+    }
+    const thumbMatch = currentSrc.match(/drive\.google\.com\/thumbnail\?id=([a-zA-Z0-9_-]+)/);
+    if (thumbMatch) {
+        return `https://lh3.googleusercontent.com/d/${thumbMatch[1]}=w800`;
+    }
+    return '';
+}
+
 // Biểu đồ Radar 5 trục bằng SVG thuần (sắc nét trên mọi thiết bị và khi in PDF)
 function SvgRadarChart({ skills }) {
     const size = 260;
@@ -359,9 +372,9 @@ export default function StudentPortfolioSharePage({ params }) {
         <div className="min-h-screen bg-slate-100 text-slate-800 py-6 px-3 sm:px-6 print:bg-white print:p-0">
             <ZaloBrowserGuard />
 
-            <div className="max-w-3xl mx-auto bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden print:shadow-none print:border-0 print:rounded-none">
+            <div className="max-w-3xl mx-auto bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden print:overflow-visible print:shadow-none print:border-0 print:rounded-none">
                 {/* 1. Header Chứng Nhận */}
-                <header className="bg-[#0f294d] border-t-4 border-t-[#0374da] px-6 py-7 sm:px-8 sm:py-8 text-center">
+                <header className="bg-[#0f294d] border-t-4 border-t-[#0374da] px-6 py-7 sm:px-8 sm:py-8 print:py-4 print:px-5 text-center">
                     <p
                         className="text-[11px] uppercase tracking-widest font-semibold mb-2"
                         style={{ color: '#bae6fd' }}
@@ -437,13 +450,20 @@ export default function StudentPortfolioSharePage({ params }) {
                 </div>
 
                 {/* 3. Profile Hero & 3 KPI Pills */}
-                <section className="p-6 sm:p-8 border-b border-slate-100 break-inside-avoid">
-                    <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
+                <section className="p-6 sm:p-8 print:py-3.5 print:px-5 border-b border-slate-100 break-inside-avoid">
+                    <div className="flex flex-col sm:flex-row print:flex-row items-center sm:items-start print:items-center gap-5 print:gap-4">
                         <img
                             src={heroAvatarSrc}
                             alt={student.name || 'Học viên'}
+                            referrerPolicy="no-referrer"
                             className="w-24 h-24 rounded-2xl object-cover border-2 border-slate-200 shrink-0 bg-slate-50"
                             onError={(e) => {
+                                const fb = getFallbackDriveUrl(e.currentTarget.src);
+                                if (fb && e.currentTarget.dataset.fbTried !== '1') {
+                                    e.currentTarget.dataset.fbTried = '1';
+                                    e.currentTarget.src = fb;
+                                    return;
+                                }
                                 e.currentTarget.onerror = null;
                                 e.currentTarget.src = '/assets/default-avatar.png';
                             }}
@@ -503,8 +523,8 @@ export default function StudentPortfolioSharePage({ params }) {
 
                 {/* 4. Nhận Xét Từ Giáo Viên */}
                 {student.comment && (
-                    <section className="p-6 sm:p-8 border-b border-slate-100 break-inside-avoid">
-                        <h3 className="text-xs uppercase font-bold text-slate-500 tracking-wider mb-3">
+                    <section className="p-6 sm:p-8 print:py-3.5 print:px-5 border-b border-slate-100 break-inside-avoid">
+                        <h3 className="text-xs uppercase font-bold text-slate-500 tracking-wider mb-3 print:mb-2">
                             Nhận xét từ giáo viên
                         </h3>
                         <div className="border-l-4 border-[#0374da] bg-slate-50/60 rounded-r-xl p-4 sm:p-5">
@@ -532,15 +552,15 @@ export default function StudentPortfolioSharePage({ params }) {
                 )}
 
                 {/* 5. Đánh Giá Năng Lực 5 Trục */}
-                <section className="p-6 sm:p-8 border-b border-slate-100 break-inside-avoid">
-                    <div className="flex items-center gap-2 mb-5">
+                <section className="p-6 sm:p-8 print:py-3.5 print:px-5 border-b border-slate-100 break-inside-avoid">
+                    <div className="flex items-center gap-2 mb-5 print:mb-2">
                         <Award className="w-4 h-4 text-[#0374da]" />
                         <h3 className="text-xs uppercase font-bold text-slate-500 tracking-wider">
                             Đánh giá năng lực 5 trục
                         </h3>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+                    <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-6 print:gap-4 items-center">
                         <div className="py-2">
                             <SvgRadarChart skills={student.skills} />
                         </div>
@@ -573,8 +593,8 @@ export default function StudentPortfolioSharePage({ params }) {
 
                 {/* 6. Lộ Trình Kiến Thức Đã Hoàn Thành */}
                 {topics.length > 0 && (
-                    <section className="p-6 sm:p-8 border-b border-slate-100 break-inside-avoid">
-                        <div className="flex items-center justify-between gap-2 mb-4">
+                    <section className="p-6 sm:p-8 print:py-3.5 print:px-5 border-b border-slate-100 break-inside-avoid">
+                        <div className="flex items-center justify-between gap-2 mb-4 print:mb-2">
                             <div className="flex items-center gap-2">
                                 <BookOpen className="w-4 h-4 text-[#0374da]" />
                                 <h3 className="text-xs uppercase font-bold text-slate-500 tracking-wider">
@@ -586,7 +606,7 @@ export default function StudentPortfolioSharePage({ params }) {
                             </span>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-2.5 print:gap-2">
                             {topics.map((topic, idx) => {
                                 const attended = Boolean(topic.attended);
                                 const lessonNum = topic.index ?? idx + 1;
@@ -617,7 +637,7 @@ export default function StudentPortfolioSharePage({ params }) {
 
                 {/* 7. Minh Chứng Thực Hành (Ảnh & Video) */}
                 {hasMediaSection && (
-                    <section className="p-6 sm:p-8 border-b border-slate-100 space-y-7">
+                    <section className="p-6 sm:p-8 print:py-3.5 print:px-5 border-b border-slate-100 space-y-7 print:space-y-4">
                         {/* Hình ảnh hoạt động & dự án */}
                         {galleryPhotos.length > 0 && (
                             <div className="break-inside-avoid">
@@ -628,7 +648,7 @@ export default function StudentPortfolioSharePage({ params }) {
                                     </h3>
                                 </div>
 
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-4 print:gap-3">
                                     {galleryPhotos.map((photo) => (
                                         <div
                                             key={photo.id}
@@ -643,7 +663,16 @@ export default function StudentPortfolioSharePage({ params }) {
                                                 <img
                                                     src={photo.src}
                                                     alt={photo.title}
+                                                    referrerPolicy="no-referrer"
+                                                    loading="lazy"
                                                     className="w-full h-full object-cover hover:scale-[1.02] transition-transform duration-200"
+                                                    onError={(e) => {
+                                                        const fb = getFallbackDriveUrl(e.currentTarget.src);
+                                                        if (fb && e.currentTarget.dataset.fbTried !== '1') {
+                                                            e.currentTarget.dataset.fbTried = '1';
+                                                            e.currentTarget.src = fb;
+                                                        }
+                                                    }}
                                                 />
                                             </button>
                                             <div className="px-3.5 py-2.5 bg-white border-t border-slate-100 flex items-center justify-between gap-2">
@@ -670,9 +699,9 @@ export default function StudentPortfolioSharePage({ params }) {
                             </div>
                         )}
 
-                        {/* Video thực hành & thuyết trình của bé */}
+                        {/* Video thực hành & thuyết trình của bé (ẩn khi in PDF vì video không phát được trên giấy) */}
                         {videos.length > 0 && (
-                            <div className="break-inside-avoid">
+                            <div className="break-inside-avoid print:hidden">
                                 <div className="flex items-center gap-2 mb-4">
                                     <Video className="w-4 h-4 text-[#0374da]" />
                                     <h3 className="text-xs uppercase font-bold text-slate-500 tracking-wider">
@@ -680,7 +709,7 @@ export default function StudentPortfolioSharePage({ params }) {
                                     </h3>
                                 </div>
 
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-4 print:gap-3">
                                     {videos.map((video, idx) => {
                                         const thumbSrc = video.thumbnailUrl
                                             ? driveImage(video.thumbnailUrl) || video.thumbnailUrl
@@ -701,7 +730,16 @@ export default function StudentPortfolioSharePage({ params }) {
                                                         <img
                                                             src={thumbSrc}
                                                             alt={videoLabel}
+                                                            referrerPolicy="no-referrer"
+                                                            loading="lazy"
                                                             className="w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity"
+                                                            onError={(e) => {
+                                                                const fb = getFallbackDriveUrl(e.currentTarget.src);
+                                                                if (fb && e.currentTarget.dataset.fbTried !== '1') {
+                                                                    e.currentTarget.dataset.fbTried = '1';
+                                                                    e.currentTarget.src = fb;
+                                                                }
+                                                            }}
                                                         />
                                                     ) : (
                                                         <div className="flex flex-col items-center justify-center text-slate-400">
@@ -792,7 +830,15 @@ export default function StudentPortfolioSharePage({ params }) {
                             <img
                                 src={lightboxPhoto.src}
                                 alt={lightboxPhoto.title}
+                                referrerPolicy="no-referrer"
                                 className="max-h-[80vh] w-auto max-w-full object-contain"
+                                onError={(e) => {
+                                    const fb = getFallbackDriveUrl(e.currentTarget.src);
+                                    if (fb && e.currentTarget.dataset.fbTried !== '1') {
+                                        e.currentTarget.dataset.fbTried = '1';
+                                        e.currentTarget.src = fb;
+                                    }
+                                }}
                             />
                         </div>
                     </div>

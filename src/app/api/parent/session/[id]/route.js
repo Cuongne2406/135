@@ -208,34 +208,49 @@ export async function GET(request, { params }) {
                     itemId.includes('youtu.be') ||
                     itemId.includes('drive.google.com');
 
-                if (isVideo && !videos.some(v => v.id === itemId)) {
-                    let embedUrl = itemId;
-                    let thumb = '';
-                    if (itemId.includes('drive.google.com')) {
-                        const m = itemId.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || itemId.match(/id=([a-zA-Z0-9_-]+)/);
-                        if (m) {
-                            embedUrl = `https://drive.google.com/file/d/${m[1]}/preview`;
-                            thumb = `https://drive.google.com/thumbnail?id=${m[1]}`;
+                if (isVideo) {
+                    const existingVid = videos.find(v => v.id === itemId);
+                    if (existingVid) {
+                        // Giáo viên gắn thủ công (Human-in-the-Loop) luôn ghi đè trạng thái isRejected của AI
+                        existingVid.isPersonal = true;
+                        existingVid.isRejected = false;
+                    } else {
+                        let embedUrl = itemId;
+                        let thumb = '';
+                        if (itemId.includes('drive.google.com')) {
+                            const m = itemId.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || itemId.match(/id=([a-zA-Z0-9_-]+)/);
+                            if (m) {
+                                embedUrl = `https://drive.google.com/file/d/${m[1]}/preview`;
+                                thumb = `https://drive.google.com/thumbnail?id=${m[1]}`;
+                            }
+                        } else if (!itemId.startsWith('http') && !itemId.startsWith('/')) {
+                            embedUrl = `https://drive.google.com/file/d/${itemId}/preview`;
+                            thumb = `https://drive.google.com/thumbnail?id=${itemId}`;
                         }
-                    } else if (!itemId.startsWith('http') && !itemId.startsWith('/')) {
-                        embedUrl = `https://drive.google.com/file/d/${itemId}/preview`;
-                        thumb = `https://drive.google.com/thumbnail?id=${itemId}`;
-                    }
 
-                    videos.unshift({
-                        id: itemId,
-                        name: item?.name || `Video của bé ${student?.Name || ''}`,
-                        embedUrl: embedUrl,
-                        thumbnailUrl: thumb,
-                        type: 'video',
-                        isPersonal: true
-                    });
-                } else if (!isVideo && !photos.some(p => p.id === itemId)) {
-                    photos.unshift({
-                        id: itemId,
-                        url: itemId.startsWith('/') || itemId.startsWith('http') ? itemId : `https://lh3.googleusercontent.com/d/${itemId}`,
-                        isPersonal: true
-                    });
+                        videos.unshift({
+                            id: itemId,
+                            name: item?.name || `Video của bé ${student?.Name || ''}`,
+                            embedUrl: embedUrl,
+                            thumbnailUrl: thumb,
+                            type: 'video',
+                            isPersonal: true,
+                            isRejected: false
+                        });
+                    }
+                } else {
+                    const existingPhoto = photos.find(p => p.id === itemId);
+                    if (existingPhoto) {
+                        existingPhoto.isPersonal = true;
+                        existingPhoto.isRejected = false;
+                    } else {
+                        photos.unshift({
+                            id: itemId,
+                            url: itemId.startsWith('/') || itemId.startsWith('http') ? itemId : `https://lh3.googleusercontent.com/d/${itemId}`,
+                            isPersonal: true,
+                            isRejected: false
+                        });
+                    }
                 }
             });
         }

@@ -328,8 +328,13 @@ export async function DELETE(request) {
         }
 
         let updateResult = await PostCourse.updateOne(
-            { 'Detail.DetailImage.id': id },
-            { $pull: { 'Detail.$.DetailImage': { id: id } } }
+            { $or: [{ 'Detail.DetailImage.id': id }, { 'Detail.Videos.id': id }, { 'Detail.Videos.driveFileId': id }] },
+            {
+                $pull: {
+                    'Detail.$.DetailImage': { id: id },
+                    'Detail.$.Videos': { $or: [{ id: id }, { driveFileId: id }] }
+                }
+            }
         );
 
         if (updateResult.matchedCount === 0) {

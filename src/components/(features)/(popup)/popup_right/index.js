@@ -34,6 +34,7 @@ export default function FlexiblePopup({
     if (typeof width === 'number') {
         width = `${width}px`
     }
+    const width2Str = typeof width2 === 'number' ? `${width2}px` : width2;
     // secondary state
     const [data2, setData2] = useState([]);
     const [loading2, setLoading2] = useState(false);
@@ -188,7 +189,7 @@ export default function FlexiblePopup({
                 <div
                     ref={popupRef}
                     className='fixed top-0 right-0 h-full bg-[var(--bg-primary)] flex flex-col'
-                    style={{ zIndex: globalZIndex, width: width, transform: visible2 ? `translateX(-${width2})` : visible ? 'translateX(0)' : `translateX(${width})`, transition: 'transform 300ms ease-in-out' }}
+                    style={{ zIndex: globalZIndex, width: width, transform: visible2 && !secondaryCentered ? `translateX(-${width2Str})` : visible ? 'translateX(0)' : `translateX(${width})`, transition: 'transform 300ms ease-in-out' }}
                     onMouseDown={e => e.stopPropagation()}
                 >
                     <div className='flex justify-between items-center px-4 py-3 h-7 border-b border-[var(--border-color)]'>
@@ -214,11 +215,11 @@ export default function FlexiblePopup({
                         ref={popup2Ref}
                         className={secondaryCentered
                             ? `bg-[var(--bg-primary)] rounded-2xl shadow-2xl flex flex-col max-h-[85vh] transition-all duration-300 ease-in-out ${visible2 ? 'scale-100 opacity-100' : 'scale-95 opacity-0'}`
-                            : `fixed top-0 right-0 h-full max-w-[80%] bg-[var(--bg-primary)] flex flex-col translate-x-full transition-transform duration-300 ease-in-out will-change-transform ${visible2 ? 'translate-x-0' : ''}`
+                            : `fixed top-0 right-0 h-full max-w-[80%] bg-[var(--bg-primary)] flex flex-col transition-transform duration-300 ease-in-out will-change-transform ${visible2 ? 'translate-x-0' : 'translate-x-full'}`
                         }
                         style={{
                             zIndex: globalZIndex + 2,
-                            width: width2,
+                            width: width2Str,
                             maxWidth: secondaryCentered ? 'calc(100vw - 32px)' : undefined,
                         }}
                         onMouseDown={e => e.stopPropagation()}

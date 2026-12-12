@@ -258,6 +258,32 @@ export async function GET(req) {
                     }
                 }
             }
+
+            // Video do giảng viên gắn thủ công cho riêng học viên (Human-in-the-Loop, luôn ưu tiên hiển thị)
+            const lr = learnEntries.find(l => l && String(l.Lesson) === String(d._id));
+            if (Array.isArray(lr?.Image)) {
+                for (const mItem of lr.Image) {
+                    const isManualVid = mItem && (
+                        mItem.type === 'video' ||
+                        String(mItem.type || '').toLowerCase().startsWith('video/') ||
+                        /\.(mp4|mov|avi|wmv|mkv|webm)$/i.test(String(mItem.id || ''))
+                    );
+                    if (!isManualVid) continue;
+                    const fileId = extractDriveFileId(mItem.id);
+                    if (!fileId || seenVideoIds.has(fileId)) continue;
+                    seenVideoIds.add(fileId);
+                    const isExternalUrl = /^https?:\/\//i.test(fileId);
+                    videos.push({
+                        id: fileId,
+                        driveFileId: fileId,
+                        name: `Video ${topicName}`,
+                        embedUrl: isExternalUrl ? fileId : `https://drive.google.com/file/d/${fileId}/preview`,
+                        thumbnailUrl: isExternalUrl ? '' : `https://drive.google.com/thumbnail?id=${fileId}&sz=w640`,
+                        topicName,
+                        lessonIndex
+                    });
+                }
+            }
         });
 
         return NextResponse.json({
